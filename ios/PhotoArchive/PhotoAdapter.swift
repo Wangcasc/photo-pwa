@@ -59,7 +59,9 @@ final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
         let items = await Task.detached(priority: .userInitiated) { () -> [[String: Any]] in
             let options = PHFetchOptions()
             options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            let assets = PHAsset.fetchAssets(with: .image, options: options)
+            options.predicate = NSPredicate(format: "mediaType == %d OR mediaType == %d",
+                                            PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
+            let assets = PHAsset.fetchAssets(with: options)
             let formatter = DateFormatter()
             formatter.calendar = Calendar(identifier: .gregorian)
             formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -71,7 +73,11 @@ final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
                 rows.append([
                     "id": asset.localIdentifier,
                     "date": asset.creationDate.map(formatter.string(from:)) ?? "undated",
-                    "source": "ios"
+                    "source": "ios",
+                    "kind": asset.mediaType == .video ? "video" : asset.mediaSubtypes.contains(.photoLive) ? "live" : "photo",
+                    "duration": asset.duration,
+                    "width": asset.pixelWidth,
+                    "height": asset.pixelHeight
                 ])
             }
             return rows
@@ -81,7 +87,8 @@ final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
 
     func asset(_ id: String) -> PHAsset? {
         let found = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
-        return found?.mediaType == .image ? found : nil
+        guard let found, found.mediaType == .image || found.mediaType == .video else { return nil }
+        return found
     }
 
     @MainActor
@@ -104,6 +111,11 @@ final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
 
     private static func measure(_ asset: PHAsset) async -> Int64? {
         let resources = PHAssetResource.assetResources(for: asset)
+        if asset.mediaType == .video {
+            guard let original = resources.first(where: { $0.type == .video }) ??
+                resources.first(where: { $0.type == .fullSizeVideo }) else { return nil }
+            return await ResourceRead().measure(original)
+        }
         // Count the original photo and its Live Photo video when present.
         let photo = resources.first { $0.type == .photo } ?? resources.first { $0.type == .fullSizePhoto }
         let video = resources.first { $0.type == .pairedVideo } ?? resources.first { $0.type == .fullSizePairedVideo }

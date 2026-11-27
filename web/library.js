@@ -197,6 +197,12 @@
     return profileKey('local-' + JSON.stringify([file.webkitRelativePath || file.name, file.size, file.lastModified]));
   }
   const photoName = name => /\.(heic|heif|jpe?g|png|webp|gif|avif|bmp|tiff?|dng|jxl)$/i.test(name);
+  const videoName = name => /\.(mov|mp4|m4v|webm|ogv|avi|mkv|3gp)$/i.test(name);
+  const isVideo = file => file.type.startsWith('video/') || videoName(file.name);
+  const modifiedDate = file => {
+    const date = new Date(file.lastModified);
+    return isNaN(date) ? 'undated' : dateKey(date);
+  };
   async function photoDate(file) {
     const tags = await window.exifr.parse(file, ['DateTimeOriginal', 'CreateDate']).catch(() => null);
     const captured = tags?.DateTimeOriginal || tags?.CreateDate;
@@ -207,16 +213,43 @@
     let bitmap;
     try {
       bitmap = await createImageBitmap(file);
-      const scale = Math.min(1, 480 / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      return await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .78));
+      return await drawThumbnail(bitmap, bitmap.width, bitmap.height);
     } catch {
       return null;
     } finally {
       bitmap?.close();
+    }
+  }
+  function drawThumbnail(source, width, height) {
+    const scale = Math.min(1, 480 / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .78));
+  }
+  async function videoPreview(file) {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    try {
+      const ready = await new Promise(resolve => {
+        const done = value => { clearTimeout(timer); resolve(value); };
+        const timer = setTimeout(() => done(false), 4500);
+        video.preload = 'auto';
+        video.muted = true;
+        video.onloadeddata = () => done(true);
+        video.onerror = () => done(false);
+        video.src = url;
+      });
+      const dimensions = video.videoWidth && video.videoHeight ? {width: video.videoWidth, height: video.videoHeight} : {};
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      return {...dimensions, duration, thumb: ready && video.videoWidth ? await drawThumbnail(video, video.videoWidth, video.videoHeight) : null};
+    } catch {
+      return {thumb: null};
+    } finally {
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(url);
     }
   }
   async function importPhotos(files, existing) {
@@ -224,7 +257,7 @@
     const items = [];
     for (const file of files) {
       const id = photoId(file);
-      if (seen.has(id) || !file.size || !(file.type.startsWith('image/') || photoName(file.name))) continue;
+      if (seen.has(id) || !file.size || !(file.type.startsWith('image/') || photoName(file.name) || isVideo(file))) continue;
       seen.add(id);
       items.push({file, id});
     }
@@ -232,9 +265,14 @@
     // Commit small batches so originals and metadata are written together.
     for (let index = 0; index < items.length; index += 6) {
       const batch = await Promise.all(items.slice(index, index + 6).map(async ({file, id}) => {
+        const info = {id, source: 'local', profileId, name: file.webkitRelativePath || file.name, bytes: file.size};
+        if (isVideo(file)) {
+          const {thumb, ...details} = await videoPreview(file);
+          return {photo: {...info, ...details, date: modifiedDate(file), kind: 'video'}, media: {id, file, thumb}};
+        }
         const [date, thumb] = await Promise.all([photoDate(file), thumbnail(file)]);
         return {
-          photo: {id, source: 'local', profileId, date, name: file.webkitRelativePath || file.name, bytes: file.size},
+          photo: {...info, date},
           media: {id, file, thumb}
         };
       }));
@@ -304,7 +342,9 @@
           if (!file.size) return null;
           const fileId = 'folder-' + JSON.stringify([id, row.path, file.size, file.lastModified]);
           const cached = folderEntries.get(fileId);
-          const photo = cached?.photo || {id: fileId, source: 'folder', date: await photoDate(file), name: row.path, bytes: file.size};
+          const video = isVideo(file);
+          const photo = cached?.photo || {id: fileId, source: 'folder', date: video ? modifiedDate(file) : await photoDate(file),
+            kind: video ? 'video' : 'photo', name: row.path, bytes: file.size};
           return {...row, photo, targetId: id, modified: file.lastModified};
         } catch {
           skipped++;
@@ -319,7 +359,7 @@
       try {
         for await (const [name, child] of parent.entries()) {
           if (child.kind === 'directory') directories.push([child, prefix + name + '/']);
-          else if (photoName(name)) batch.push({parent, handle: child, path: prefix + name});
+          else if (photoName(name) || videoName(name)) batch.push({parent, handle: child, path: prefix + name});
           if (batch.length >= 8) await collect();
         }
       } catch (error) {
@@ -393,7 +433,8 @@
   async function imageUrl(photo, full) {
     if (photo.source === 'demo') return photo.url;
     if (photo.source === 'ios') return 'photoarchive://app/photo?asset=' + encodeURIComponent(photo.id) + '&full=' + Number(full);
-    const key = JSON.stringify([photo.id, full]);
+    const video = photo.kind === 'video';
+    const key = JSON.stringify([photo.id, video ? false : full]);
     const existing = objectUrls.get(key);
     if (existing) {
       objectUrls.delete(key);
@@ -405,14 +446,16 @@
       const handle = folderEntries.get(photo.id)?.handle;
       if (!handle) return '';
       const file = await handle.getFile();
-      media = {file, thumb: full ? null : await thumbnail(file)};
+      media = {file, thumb: video ? (await videoPreview(file)).thumb : full ? null : await thumbnail(file)};
     } else {
       const db = await openDatabase();
       media = await resultOf(db.transaction('media').objectStore('media').get(photo.id));
     }
     if (!media) return '';
     if (objectUrls.has(key)) return objectUrls.get(key).url;
-    const url = URL.createObjectURL(full ? media.file : media.thumb || media.file);
+    const blob = video ? media.thumb : full ? media.file : media.thumb || media.file;
+    if (!blob) return '';
+    const url = URL.createObjectURL(blob);
     objectUrls.set(key, {id: photo.id, url});
     if (objectUrls.size > 100) {
       const [first, entry] = objectUrls.entries().next().value;
@@ -422,9 +465,16 @@
     return url;
   }
 
+  async function playbackFile(photo) {
+    if (photo.source === 'folder') return folderEntries.get(photo.id)?.handle.getFile();
+    const db = await openDatabase();
+    const media = await resultOf(db.transaction('media').objectStore('media').get(photo.id));
+    return media?.file;
+  }
+
   window.archiveLibrary = {
     native, bridge, samples, dateLabel, monthKey, formatBytes, uuid, summarize,
-    list, loadState, saveState, importPhotos, imageUrl, invalidatePhotos,
+    list, loadState, saveState, importPhotos, imageUrl, playbackFile, invalidatePhotos,
     folderSupported, chooseFolder, folderInfo, scanFolder, requestFolderRead, removeFromFolder, folderReceipts,
     loadProfiles, saveProfiles, useProfile
   };

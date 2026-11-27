@@ -22,6 +22,7 @@
     upload: '<path d="M12 16V3M7 8l5-5 5 5M4 15v5h16v-5"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
     photo: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-4 4 4 4-6 5 6"/>',
+    live: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v1m0 19v1M1.5 12h1m19 0h1"/>',
     trash: '<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
     check: '<path d="m5 12 4 4 10-10"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -73,6 +74,8 @@
   let autoplayTimer;
   const cardMotion = new WeakMap();
   let pointer;
+  let playback;
+  let playbackSequence = 0;
   let hover = false;
   let busy = false;
   let recordMonth = '';
@@ -94,6 +97,22 @@
     action(id, '', symbol, 'icon-button ' + classes, 'aria-label="' + escape(label) + '" title="' + escape(label) + '" ' + options);
   const photoLayout = () => Object.hasOwn(deckLayouts, state.deckLayout) ? state.deckLayout :
     library.native || compact.matches ? 'vertical' : 'horizontal';
+  const playable = photo => photo?.kind === 'video' || photo?.kind === 'live';
+  const mediaType = photo => photo.kind === 'live' ? '实况' : photo.kind === 'video' ? '视频' : '照片';
+  function durationLabel(duration) {
+    if (!Number.isFinite(duration) || duration <= 0) return '';
+    const seconds = Math.max(1, Math.round(duration));
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
+  function mediaDetails(photo) {
+    const values = [mediaType(photo)];
+    const duration = durationLabel(photo.duration);
+    if (duration) values.push(duration);
+    if (photo.width && photo.height) values.push(photo.width + ' × ' + photo.height);
+    const bytes = sizeInfo.get(photo.id) ?? photo.bytes;
+    if (bytes != null && bytes > 0) values.push(library.formatBytes(bytes));
+    return values.join(' · ');
+  }
   const listFor = current => {
     if (current.date) return byDay.get(current.date) || [];
     if (current.year && current.month) return byMonth.get(library.monthKey(current.year, current.month)) || [];
@@ -266,7 +285,8 @@
       '</div></div>' +
       (cards ? '<div class="year-gallery"><div class="year-wheel" data-gesture="year" aria-label="年度轮盘">' +
         '<div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>' +
-        '<div class="wheel-axis"></div>' + cards + '</div><div class="wheel-controls">' +
+        '<div class="wheel-axis"></div>' + cards +
+        '<span class="year-pointer" aria-hidden="true"></span></div><div class="wheel-controls">' +
         glyph('year-prev', '上一项', 'left', 'round', years.length > 1 ? '' : 'disabled') + '<div class="year-dots">' + dots + '</div>' +
         glyph('year-next', '下一项', 'right', 'round', years.length > 1 ? '' : 'disabled') +
         '</div></div>' : empty(source === 'folder' && folder?.access !== 'granted' ? '授权后显示文件夹中的照片' : '暂无可浏览的照片')) + '</section>' + overviewBar();
@@ -313,11 +333,15 @@
   }
 
   function photoCard(photo, offset, isCleaning) {
+    const moving = playable(photo);
+    const verb = moving ? '播放' + mediaType(photo) : '放大当前照片';
+    const badge = moving ? '<span class="media-badge" aria-hidden="true">' + icon(photo.kind === 'live' ? 'live' : 'play') +
+      '<span>' + escape(durationLabel(photo.duration) || mediaType(photo)) + '</span></span>' : '';
     return '<button type="button" class="picture-card" data-wheel-item="' + escape(photo.id) + '" data-action="' + (offset === 0 ? 'preview' : offset < 0 ? 'photo-prev' : 'photo-next') +
       '" data-offset="' + offset + '" data-focus="picture-' + offset + '" style="--offset:' + offset +
-      ';--distance:' + Math.abs(offset) + '" aria-label="' + escape(offset === 0 ? '放大当前照片' : offset < 0 ? '上一张' : '下一张') + '">' +
+      ';--distance:' + Math.abs(offset) + '" aria-label="' + escape(offset === 0 ? verb : offset < 0 ? '上一张' : '下一张') + '">' +
       '<span class="picture-inner">' + imageTag(photo) + '<span class="picture-placeholder">' + icon('photo') +
-      '</span></span>' + (isCleaning ? '<span class="swipe-marker" aria-hidden="true">' + icon('trash') + ' 待删除</span>' : '') + '</button>';
+      '</span></span>' + badge + (isCleaning ? '<span class="swipe-marker" aria-hidden="true">' + icon('trash') + ' 待删除</span>' : '') + '</button>';
   }
   function deckContent() {
     const deck = visibleDeck();
@@ -330,9 +354,10 @@
     }
     const offsets = layout === 'single' || deck.length === 1 ? [0] : deck.length === 2 ? [1, 0] : [-1, 1, 0];
     return '<div class="photo-wheel" data-gesture="photo" aria-label="' + deckLayouts[layout] + '">' +
-      offsets.map(offset => photoCard(deck[wrap(index + offset, deck.length)], offset, isCleaning)).join('') + '</div>' +
-      '<div class="deck-dock"><div class="photo-caption"><strong>' + escape(library.dateLabel(photo.date)) +
-      '</strong><span class="photo-index">' + (index + 1) + ' / ' + number(deck.length) + '</span></div>' +
+      offsets.map(offset => photoCard(deck[wrap(index + offset, deck.length)], offset, isCleaning)).join('') +
+      '<span class="wheel-pointer" aria-hidden="true"></span></div>' +
+      '<div class="deck-dock"><div class="photo-caption"><span class="media-summary"><strong>' + escape(library.dateLabel(photo.date)) +
+      '</strong><small>' + escape(mediaDetails(photo)) + '</small></span><span class="photo-index">' + (index + 1) + ' / ' + number(deck.length) + '</span></div>' +
       '<div class="deck-controls">' + glyph('photo-prev', '上一张', layout === 'vertical' ? 'up' : 'left', 'round', deck.length > 1 ? '' : 'disabled') +
       glyph('toggle-play', state.autoplay ? '暂停轮播' : '播放轮播', state.autoplay ? 'pause' : 'play', 'round',
         'aria-pressed="' + state.autoplay + '" ' + (deck.length > 1 ? '' : 'disabled')) +
@@ -462,6 +487,7 @@
     }
   }
   function render() {
+    stopPlayback();
     document.documentElement.dataset.page = route.page;
     renderHeader();
     keepFocus(view, {home, calendar, day: deckScreen, clean: deckScreen, records}[route.page] || home);
@@ -476,6 +502,7 @@
   function renderDeck(direction = 0) {
     const stage = $('#deck-stage');
     if (!stage) return;
+    stopPlayback();
     const focus = stage.contains(document.activeElement) ? document.activeElement : null;
     const template = document.createElement('template');
     template.innerHTML = deckContent();
@@ -574,7 +601,7 @@
   }
   function schedule() {
     clearTimeout(autoplayTimer);
-    if (!state.autoplay || busy || pointer || hover || panel.open || document.hidden ||
+    if (!state.autoplay || busy || pointer || playback || hover || panel.open || document.hidden ||
         !['day', 'clean'].includes(route.page) || visibleDeck().length < 2) return;
     autoplayTimer = setTimeout(() => rotatePhoto(1), 5600);
   }
@@ -594,6 +621,7 @@
     return '<div class="panel-head"><h2 id="panel-title">' + escape(title) + '</h2>' + glyph('close-panel', '关闭', 'close', 'round') + '</div>';
   }
   function showPanel(name, contents, open = true) {
+    stopPlayback();
     panelView = name;
     keepFocus(panel, () => contents);
     if (open && !panel.open) panel.showModal();
@@ -742,6 +770,7 @@
   async function markCurrent(card = $('.photo-wheel .picture-card[data-offset="0"]')) {
     const photo = currentPhoto();
     if (route.page !== 'clean' || !photo || state.pending.includes(photo.id) || busy) return;
+    stopPlayback();
     busy = true;
     const originalSlide = slide;
     const previousPending = state.pending;
@@ -774,9 +803,10 @@
     Object.assign(ghost.style, {left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px'});
     ghost.append(card.querySelector('.picture-inner'));
     document.body.append(ghost);
+    const exit = photoLayout() === 'vertical' ? (innerWidth - rect.left + 32) + 'px, 10px' : '14px, -' + (rect.bottom + 32) + 'px';
     ghost.animate([
       {transform: 'translate3d(0,0,0)', opacity: 1},
-      {transform: 'translate3d(14px,-' + (rect.bottom + 32) + 'px,0) rotate(7deg) scale(.9)', opacity: .28}
+      {transform: 'translate3d(' + exit + ',0) rotate(7deg) scale(.9)', opacity: .28}
     ], {duration: 285, easing: 'cubic-bezier(.24,.64,.38,1)', fill: 'forwards'}).finished
       .catch(() => {}).finally(() => ghost.remove());
   }
@@ -807,14 +837,81 @@
     }
   }
 
+  function stopPlayback() {
+    if (!playback) return;
+    const {photo, token, video, url, button, label} = playback;
+    playback = null;
+    button.classList.remove('playing-media');
+    button.setAttribute('aria-label', label);
+    if (photo.source === 'ios') {
+      library.bridge('stopMedia', {token}).catch(() => {});
+    } else {
+      video?.pause();
+      video?.remove();
+      if (url) URL.revokeObjectURL(url);
+    }
+  }
+
+  function finishPlayback(token, failed = false) {
+    if (playback?.token !== token) return;
+    stopPlayback();
+    if (failed) toast('暂时无法播放。请确认媒体已存到设备且格式可用。');
+    schedule();
+  }
+  window.archiveMediaFinished = finishPlayback;
+
+  async function togglePlayback(photo, button, surface) {
+    const wasPlaying = playback?.button === button;
+    stopPlayback();
+    if (wasPlaying) { schedule(); return; }
+    const token = String(++playbackSequence);
+    const session = {photo, token, button, label: button.getAttribute('aria-label') || '播放' + mediaType(photo)};
+    playback = session;
+    button.classList.add('playing-media');
+    button.setAttribute('aria-label', '停止播放');
+    schedule();
+    try {
+      if (photo.source === 'ios') {
+        cardMotion.get(button)?.cancel();
+        const {left, top, width, height} = surface.getBoundingClientRect();
+        await library.bridge('playMedia', {id: photo.id, token,
+          bounds: {x: left, y: top, width, height, viewport: document.documentElement.clientWidth}});
+        return;
+      }
+      const file = await library.playbackFile(photo);
+      if (playback !== session) return;
+      if (!file) throw new Error('Media file is unavailable.');
+      const video = document.createElement('video');
+      video.playsInline = true;
+      video.disablePictureInPicture = true;
+      video.addEventListener('ended', () => finishPlayback(token), {once: true});
+      video.addEventListener('error', () => finishPlayback(token, true), {once: true});
+      session.video = video;
+      session.url = URL.createObjectURL(file);
+      video.src = session.url;
+      surface.append(video);
+      try {
+        await video.play();
+      } catch (error) {
+        if (error.name !== 'NotAllowedError' || playback !== session) throw error;
+        video.muted = true;
+        await video.play();
+      }
+    } catch {
+      finishPlayback(token, true);
+    }
+  }
+
   function showPreview(photo = currentPhoto(), fromReview = false) {
     if (!photo) return;
     showPanel('preview', panelHeader(photo.source === 'demo' ? photo.name : library.dateLabel(photo.date)) +
       '<figure class="large-photo">' + imageTag(photo, true) + '<span class="picture-placeholder">' + icon('photo') +
       '照片预览不可用</span></figure><div class="dialog-actions"><span class="preview-detail">' +
       library.dateLabel(photo.date) + (photo.source === 'local' || photo.source === 'folder' ? '<small>' + escape(photo.name) + '</small>' : '') +
-      '</span>' + (fromReview ? action('review', '返回待删除', 'left', 'outline') :
-        action('close-panel', '完成', 'check', 'outline')) + '</div>');
+      '</span><div class="page-actions">' + (playable(photo) ?
+        glyph('preview-playback', '播放' + mediaType(photo), 'play', 'round', 'data-id="' + escape(photo.id) + '"') : '') +
+      (fromReview ? action('review', '返回待删除', 'left', 'outline') :
+        action('close-panel', '完成', 'check', 'outline')) + '</div></div>');
   }
   function covers(limit = 24) {
     const year = route.year;
@@ -1137,7 +1234,15 @@
       'queue-current': () => markCurrent(),
       'undo-last': restoreLast,
       review: openReview,
-      preview: () => showPreview(),
+      preview: () => {
+        const photo = currentPhoto();
+        if (playable(photo)) void togglePlayback(photo, button, button.querySelector('.picture-inner'));
+        else showPreview(photo);
+      },
+      'preview-playback': () => {
+        const photo = byId.get(id);
+        if (playable(photo)) void togglePlayback(photo, button, $('.large-photo'));
+      },
       'preview-pending': () => { const photo = byId.get(id); if (photo) showPreview(photo, true); },
       restore: () => { state.pending = state.pending.filter(value => value !== id); void save(); render(); review(); },
       confirm,
@@ -1173,12 +1278,19 @@
   function gestureStart(event) {
     const target = event.target.closest('[data-gesture]');
     if (!target || busy || pointer || event.button !== 0 || !event.isPrimary) return;
+    const wheel = target.dataset.gesture === 'photo';
     pointer = {target, id: event.pointerId, x: event.clientX, y: event.clientY, axis: null,
       card: event.target.closest('.picture-card[data-offset="0"]'),
-      photo: target.dataset.gesture === 'photo'};
+      photo: wheel, layout: wheel ? photoLayout() : null};
     schedule();
   }
-  const liftThreshold = () => Math.min(128, Math.max(72, innerHeight * .14));
+  const deleteThreshold = layout => layout === 'vertical' ? Math.min(108, Math.max(65, innerWidth * .22)) :
+    Math.min(128, Math.max(72, innerHeight * .14));
+  function deletionDistance(gesture, dx, dy) {
+    if (!gesture.photo || !gesture.card || route.page !== 'clean') return 0;
+    if (gesture.layout === 'vertical') return gesture.axis === 'x' && dx > Math.abs(dy) * .9 ? dx : 0;
+    return gesture.axis === 'y' && -dy > Math.abs(dx) * .9 ? -dy : 0;
+  }
   function gestureMove(event) {
     if (!pointer || pointer.id !== event.pointerId || busy) return;
     const dx = event.clientX - pointer.x;
@@ -1187,24 +1299,26 @@
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
       pointer.axis = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
       pointer.target.setPointerCapture(event.pointerId);
+      if (pointer.photo) stopPlayback();
       if (pointer.card) {
         cardMotion.get(pointer.card)?.cancel();
         pointer.card.classList.add('dragging-photo');
       }
     }
     if (pointer.card) {
-      const upward = pointer.axis === 'y' && route.page === 'clean' && dy < 0;
-      const moveX = pointer.axis === 'x' ? dx * .64 : dx * .22;
-      const moveY = pointer.axis === 'y' ? (upward ? dy : dy * .56) : dy * .14;
+      const deletion = deletionDistance(pointer, dx, dy);
+      const moveX = pointer.axis === 'x' ? dx * (deletion ? 1 : .64) : dx * .22;
+      const moveY = pointer.axis === 'y' ? dy * (deletion ? 1 : .56) : dy * .14;
       pointer.card.style.setProperty('--drag-x', moveX + 'px');
       pointer.card.style.setProperty('--drag-y', moveY + 'px');
       pointer.card.style.setProperty('--tilt', Math.max(-9, Math.min(9, moveX / 18)) + 'deg');
-      pointer.card.classList.toggle('wants-delete', upward && -dy >= liftThreshold());
+      pointer.card.classList.toggle('wants-delete', deletion >= deleteThreshold(pointer.layout));
     }
   }
   function gestureEnd(event) {
     if (!pointer || pointer.id !== event.pointerId) return;
-    const {target, x, y, card, axis, photo} = pointer;
+    const gesture = pointer;
+    const {target, x, y, card, axis, photo, layout} = gesture;
     pointer = null;
     const dx = event.clientX - x;
     const dy = event.clientY - y;
@@ -1212,13 +1326,13 @@
     const valid = event.type === 'pointerup' && axis && target.isConnected;
     const distance = axis === 'x' ? dx : dy;
     const direction = distance < 0 ? 1 : -1;
-    const lift = photo && card && route.page === 'clean' && axis === 'y' && dy < 0;
-    if (valid && lift && -dy >= liftThreshold()) {
+    const deletion = deletionDistance(gesture, dx, dy);
+    if (valid && deletion >= deleteThreshold(layout)) {
       void markCurrent(card);
       return;
     }
-    const change = valid && Math.abs(distance) > 48 && !lift;
-    if (change && photo && (axis === 'x' || photoLayout() === 'vertical') && visibleDeck().length > 1) {
+    const change = valid && Math.abs(distance) > 48;
+    if (change && photo && axis === (layout === 'vertical' ? 'y' : 'x') && visibleDeck().length > 1) {
       rotatePhoto(direction);
     } else {
       card?.classList.remove('dragging-photo', 'wants-delete');
@@ -1262,7 +1376,8 @@
     else return;
     event.preventDefault();
   });
-  panel.addEventListener('close', () => { panelView = ''; schedule(); });
+  panel.addEventListener('close', () => { panelView = ''; stopPlayback(); schedule(); });
+  panel.addEventListener('scroll', () => { if (playback && panel.contains(playback.button)) stopPlayback(); });
   panel.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   panel.addEventListener('change', event => {
     if (event.target.id === 'autoplay') {
@@ -1318,7 +1433,12 @@
     const target = event.state;
     navigate(target?.profileId === profile.id && target.page && (!target.year || byYear.has(target.year)) ? target : {page: 'home'}, false);
   });
-  document.addEventListener('visibilitychange', schedule);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stopPlayback();
+    schedule();
+  });
+  window.addEventListener('pagehide', stopPlayback);
+  window.addEventListener('resize', () => { stopPlayback(); schedule(); });
   window.addEventListener('online', renderHeader);
   window.addEventListener('offline', renderHeader);
   window.archiveNativeLibraryChanged = () => {

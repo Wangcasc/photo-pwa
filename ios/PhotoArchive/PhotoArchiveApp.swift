@@ -20,6 +20,10 @@ final class ArchiveController: UIViewController, WKNavigationDelegate {
     private let adapter = PhotoAdapter()
     private lazy var assets = ArchiveScheme(adapter: adapter)
     private lazy var handler = ArchiveBridge(controller: self, adapter: adapter)
+    private lazy var media = ArchiveMediaPlayback(adapter: adapter) { [weak self] token, failed in
+        self?.web.callAsyncJavaScript("window.archiveMediaFinished(token, failed)",
+                                      arguments: ["token": token, "failed": failed], in: nil, in: .page) { _ in }
+    }
     private var web: WKWebView!
     private var webReady = false
 
@@ -45,6 +49,8 @@ final class ArchiveController: UIViewController, WKNavigationDelegate {
         adapter.onChange = { [weak self] in self?.notifyLibraryChange() }
         NotificationCenter.default.addObserver(self, selector: #selector(notifyLibraryChange),
                                                name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(stopWhenInactive),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
         web.load(URLRequest(url: URL(string: "photoarchive://app/index.html")!))
     }
 
@@ -68,6 +74,22 @@ final class ArchiveController: UIViewController, WKNavigationDelegate {
         web.callAsyncJavaScript("window.archiveNativeReply(reply)", arguments: ["reply": result],
                                 in: nil, in: .page) { _ in }
     }
+
+    func playMedia(id: String, token: String, bounds: [String: Double]) throws {
+        guard let asset = adapter.asset(id), let x = bounds["x"], let y = bounds["y"],
+              let width = bounds["width"], let height = bounds["height"],
+              let viewport = bounds["viewport"], [x, y, width, height, viewport].allSatisfy(\.isFinite),
+              width > 0, height > 0, viewport > 0 else {
+            throw ArchiveBridgeError("无法访问这个媒体项目。")
+        }
+        let scale = web.bounds.width / viewport
+        let local = CGRect(x: x * scale, y: y * scale, width: width * scale, height: height * scale)
+        media.play(asset: asset, token: token, in: view, frame: web.convert(local, to: view))
+    }
+
+    func stopMedia(token: String) { media.stop(token: token) }
+
+    @objc private func stopWhenInactive() { media.end(failed: false) }
 }
 
 private struct ArchiveBridgeError: LocalizedError {
@@ -129,6 +151,12 @@ private final class ArchiveBridge: NSObject, WKScriptMessageHandler {
             await adapter.requestAccess(from: controller)
         case "sizes":
             return await adapter.sizes(of: ids)
+        case "playMedia":
+            guard let controller, let id = payload["id"] as? String, let token = payload["token"] as? String,
+                  let bounds = payload["bounds"] as? [String: Double] else { throw ArchiveBridgeError("无法播放这个媒体项目。") }
+            try controller.playMedia(id: id, token: token, bounds: bounds)
+        case "stopMedia":
+            if let token = payload["token"] as? String { controller?.stopMedia(token: token) }
         case "delete":
             guard let eventId = payload["eventId"] as? String else { throw ArchiveBridgeError("缺少整理记录编号。") }
             if let prior = try storage.receipts(for: profileId).first(where: { $0.event["id"] as? String == eventId }) {

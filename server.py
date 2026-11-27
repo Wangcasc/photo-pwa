@@ -129,7 +129,7 @@ class ArchiveHandler(SimpleHTTPRequestHandler):
         else:
             self.send_header("Cache-Control", "no-cache")
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; img-src 'self' blob: data:; "
+                             "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; "
                              "style-src 'self' 'unsafe-inline'; "
                              "connect-src 'self' https: http://localhost:* http://127.0.0.1:* http://[::1]:*; "
                              "object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
