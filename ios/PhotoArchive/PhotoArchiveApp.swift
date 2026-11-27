@@ -26,6 +26,7 @@ final class ArchiveController: UIViewController, WKNavigationDelegate {
     }
     private var web: WKWebView!
     private var webReady = false
+    private var preparingShare = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -73,6 +74,44 @@ final class ArchiveController: UIViewController, WKNavigationDelegate {
     func answer(_ result: [String: Any]) {
         web.callAsyncJavaScript("window.archiveNativeReply(reply)", arguments: ["reply": result],
                                 in: nil, in: .page) { _ in }
+    }
+
+    func sharePhoto(id: String, demoFile: String?) async throws {
+        let unavailable = ArchiveBridgeError("暂时无法打开分享面板，请重试。")
+        guard !preparingShare, presentedViewController == nil else { throw unavailable }
+        preparingShare = true
+        defer { preparingShare = false }
+        let files = FileManager.default
+        var directory: URL?
+        var handedOff = false
+        defer {
+            if !handedOff, let directory { try? files.removeItem(at: directory) }
+        }
+
+        let file: URL
+        if let demoFile {
+            guard demoFile.range(of: "^[a-z]+\\.jpg$", options: .regularExpression) != nil,
+                  let resource = Bundle.main.resourceURL?.appendingPathComponent("web/photos", isDirectory: true)
+                    .appendingPathComponent(demoFile), files.fileExists(atPath: resource.path) else { throw unavailable }
+            file = resource
+        } else {
+            let work = files.temporaryDirectory.appendingPathComponent("photo-share-" + UUID().uuidString, isDirectory: true)
+            try files.createDirectory(at: work, withIntermediateDirectories: false)
+            directory = work
+            file = try await adapter.writeShareFile(for: id, in: work)
+        }
+
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { throw unavailable }
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = view
+            popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+        }
+        sheet.completionWithItemsHandler = { [directory] _, _, _, _ in
+            if let directory { try? FileManager.default.removeItem(at: directory) }
+        }
+        present(sheet, animated: true)
+        handedOff = true
     }
 
     func playMedia(id: String, token: String, bounds: [String: Double]) throws {
@@ -160,6 +199,9 @@ private final class ArchiveBridge: NSObject, WKScriptMessageHandler {
             await adapter.requestAccess(from: controller)
         case "sizes":
             return await adapter.sizes(of: ids)
+        case "sharePhoto":
+            guard let controller, let id = payload["id"] as? String else { throw ArchiveBridgeError("无法分享这个媒体项目。") }
+            try await controller.sharePhoto(id: id, demoFile: payload["demoFile"] as? String)
         case "playMedia":
             guard let controller, let id = payload["id"] as? String, let token = payload["token"] as? String,
                   let bounds = payload["bounds"] as? [String: Double] else { throw ArchiveBridgeError("无法播放这个媒体项目。") }

@@ -20,6 +20,8 @@
     arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
     clean: '<path d="M10 2c0 5-2 7-7 7 5 0 7 2 7 7 0-5 2-7 7-7-5 0-7-2-7-7Zm8 11c0 3-1 4-4 4 3 0 4 1 4 4 0-3 1-4 4-4-3 0-4-1-4-4Z"/>',
     upload: '<path d="M12 16V3M7 8l5-5 5 5M4 15v5h16v-5"/>',
+    share: '<path d="M12 14V2M8 6l4-4 4 4M8 9H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V10a1 1 0 0 0-1-1h-3"/>',
+    download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
     folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
     photo: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m3 17 5-4 4 4 4-6 5 6"/>',
     live: '<circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v1m0 19v1M1.5 12h1m19 0h1"/>',
@@ -658,8 +660,10 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { element.hidden = true; }, 4200);
   }
-  function panelHeader(title) {
-    return '<div class="panel-head"><h2 id="panel-title">' + escape(title) + '</h2>' + glyph('close-panel', '关闭', 'close', 'round') + '</div>';
+  function panelHeader(title, extraActions = '') {
+    const close = glyph('close-panel', '关闭', 'close', 'round');
+    return '<div class="panel-head"><h2 id="panel-title">' + escape(title) + '</h2>' +
+      (extraActions ? '<div class="page-actions">' + extraActions + close + '</div>' : close) + '</div>';
   }
   function showPanel(name, contents, open = true) {
     stopPlayback();
@@ -977,7 +981,7 @@
         if (detail) updatePreviewPlayback();
         return;
       }
-      const file = await library.playbackFile(photo);
+      const file = await library.mediaFile(photo);
       if (playback !== session) return;
       if (!file) throw new Error('Media file is unavailable.');
       const video = document.createElement('video');
@@ -1072,9 +1076,69 @@
     };
   }
 
+  function bindPreviewShare(button, photo) {
+    let file;
+    let canShare = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
+    const offerDownload = () => {
+      canShare = false;
+      button.innerHTML = icon('download') + '<span>下载</span>';
+    };
+    const loadFile = async () => {
+      file = await library.mediaFile(photo);
+      if (!file) throw new Error('无法读取媒体文件。');
+      if (canShare && !navigator.canShare({files: [file]})) offerDownload();
+    };
+    if (!library.native) {
+      if (!canShare) offerDownload();
+      // Have the file ready so the click can open the Web Share sheet immediately.
+      button.disabled = true;
+      void loadFile().catch(() => {}).finally(() => { button.disabled = false; });
+    }
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      stopPlayback();
+      try {
+        if (library.native) {
+          button.querySelector('span').textContent = '准备中…';
+          const demoFile = photo.source === 'demo' ? photo.url.split('/').at(-1) : undefined;
+          await library.bridge('sharePhoto', {id: photo.id, demoFile});
+        } else {
+          if (!file) await loadFile();
+          if (!button.isConnected || !panel.open) return;
+          if (canShare) {
+            await navigator.share({files: [file]});
+          } else {
+            const link = document.createElement('a');
+            const url = URL.createObjectURL(file);
+            link.href = url;
+            link.download = file.name;
+            link.hidden = true;
+            panel.append(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+          }
+        }
+      } catch (error) {
+        if (error.name === 'AbortError' || !button.isConnected || !panel.open) return;
+        if (!library.native && file && canShare) {
+          offerDownload();
+          toast('无法打开分享面板，可下载文件后分享。');
+        } else {
+          toast(library.native ? error.message : '无法读取媒体文件。');
+        }
+      } finally {
+        if (library.native) button.querySelector('span').textContent = '分享';
+        button.disabled = false;
+      }
+    });
+  }
+
   function showPreview(photo = currentPhoto(), fromReview = false, playOnOpen = false) {
     if (!photo) return;
-    showPanel('preview', panelHeader(photo.source === 'demo' ? photo.name : library.dateLabel(photo.date)) +
+    const title = photo.source === 'demo' ? photo.name : library.dateLabel(photo.date);
+    const share = '<button type="button" class="button outline preview-share">' + icon('share') + '<span>分享</span></button>';
+    showPanel('preview', panelHeader(title, share) +
       '<figure class="large-photo" aria-label="媒体详情"><div class="preview-content">' + imageTag(photo, true) +
       '<span class="picture-placeholder">' + icon('photo') + '预览不可用</span></div></figure>' +
       '<div class="preview-toolbar"><div class="preview-zoom">' +
@@ -1087,6 +1151,7 @@
       ((photo.source === 'local' || photo.source === 'folder') ? '<p class="preview-filename">' + escape(photo.name) + '</p>' : ''));
     const stage = panel.querySelector('.large-photo');
     previewZoom = bindPreviewZoom(stage, photo);
+    bindPreviewShare(panel.querySelector('.preview-share'), photo);
     const play = panel.querySelector('[data-action="preview-playback"]');
     if (play && playOnOpen) void togglePlayback(photo, play, stage, true);
   }

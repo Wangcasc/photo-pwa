@@ -465,7 +465,13 @@
     return url;
   }
 
-  async function playbackFile(photo) {
+  async function mediaFile(photo) {
+    if (photo.source === 'demo') {
+      const response = await fetch(photo.url);
+      if (!response.ok) return;
+      const image = await response.blob();
+      return new File([image], photo.name + '.jpg', {type: image.type});
+    }
     if (photo.source === 'folder') return folderEntries.get(photo.id)?.handle.getFile();
     const db = await openDatabase();
     const media = await resultOf(db.transaction('media').objectStore('media').get(photo.id));
@@ -474,7 +480,7 @@
 
   window.archiveLibrary = {
     native, bridge, samples, dateLabel, monthKey, formatBytes, uuid, summarize,
-    list, loadState, saveState, importPhotos, imageUrl, playbackFile, invalidatePhotos,
+    list, loadState, saveState, importPhotos, imageUrl, mediaFile, invalidatePhotos,
     folderSupported, chooseFolder, folderInfo, scanFolder, requestFolderRead, removeFromFolder, folderReceipts,
     loadProfiles, saveProfiles, useProfile
   };

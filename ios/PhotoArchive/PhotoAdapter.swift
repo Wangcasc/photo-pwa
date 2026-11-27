@@ -93,6 +93,27 @@ final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
     }
 
     @MainActor
+    func writeShareFile(for id: String, in directory: URL) async throws -> URL {
+        guard let asset = asset(id) else { throw PhotoAdapterError.shareUnavailable }
+        let resources = PHAssetResource.assetResources(for: asset)
+        let types: [PHAssetResourceType] = asset.mediaType == .video ? [.fullSizeVideo, .video] : [.fullSizePhoto, .photo]
+        guard let resource = types.lazy.compactMap({ type in resources.first { $0.type == type } }).first else {
+            throw PhotoAdapterError.shareUnavailable
+        }
+        let name = (resource.originalFilename as NSString).lastPathComponent
+        guard !name.isEmpty, name != ".", name != ".." else { throw PhotoAdapterError.shareUnavailable }
+        let file = directory.appendingPathComponent(name, isDirectory: false)
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        do {
+            try await PHAssetResourceManager.default().writeData(for: resource, toFile: file, options: options)
+        } catch {
+            throw PhotoAdapterError.shareUnavailable
+        }
+        return file
+    }
+
+    @MainActor
     func sizes(of ids: [String]) async -> [String: Any] {
         var result: [String: Any] = [:]
         for id in ids {
@@ -162,11 +183,12 @@ final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
 }
 
 private enum PhotoAdapterError: LocalizedError {
-    case unavailable, rejected
+    case unavailable, rejected, shareUnavailable
     var errorDescription: String? {
         switch self {
         case .unavailable: return "部分照片已不可访问或无法删除，待删除列表已保留。"
         case .rejected: return "系统未完成删除，待删除列表已保留。"
+        case .shareUnavailable: return "无法读取本机文件。如果照片仅存于 iCloud，请先在系统相册中下载。"
         }
     }
 }

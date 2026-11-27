@@ -1,4 +1,4 @@
-const cacheName = 'photo-archive-v9';
+const cacheName = 'photo-archive-v10';
 const scope = new URL(self.registration.scope);
 const shell = [
   './', 'index.html', 'style.css', 'app.js', 'library.js', 'themes.js',
