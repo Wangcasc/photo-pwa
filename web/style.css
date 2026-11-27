@@ -51,12 +51,16 @@ h1, h2, h3, p, figure { margin: 0; }
   display: inline-flex; align-items: center; gap: 12px; justify-self: start;
   padding: 0; border: 0; background: none; font-size: 18px; font-weight: 680; letter-spacing: .11em;
 }
-.brand-icon, .stat-icon {
+.brand-icon {
+  flex: none; width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 2px 7px #080f1a36;
+}
+.stat-icon {
   display: inline-grid; place-items: center; flex: none; width: 42px; height: 42px;
   border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent);
   border-radius: 13px; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-:root[data-scheme="light"] .brand-icon, :root[data-scheme="light"] .stat-icon { color: var(--ink); }
+:root[data-scheme="light"] .stat-icon { color: var(--ink); }
 .tabs {
   display: flex; padding: 4px; gap: 2px; border: 1px solid var(--line); border-radius: 100px;
   background: color-mix(in srgb, var(--surface) 42%, transparent);
@@ -452,7 +456,6 @@ dialog:modal ~ .toast:not([hidden]) { visibility: hidden; }
   .masthead { min-height: 69px; grid-template-columns: 1fr auto auto; gap: 9px; }
   .brand { gap: 7px; font-size: 14px; letter-spacing: .02em; white-space: nowrap; }
   .brand-icon { width: 33px; height: 33px; border-radius: 9px; }
-  .brand-icon svg { width: 17px; height: 17px; }
   .local-status { display: none; }
   .header-tools .button { width: 34px; height: 34px; min-height: 34px; }
   .header-tools { gap: 5px; }

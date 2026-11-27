@@ -14,7 +14,6 @@
   const folderInput = $('#folder-input');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const icons = {
-    archive: '<rect x="5" y="4" width="15" height="16" rx="2"/><path d="M3 7v11a4 4 0 0 0 4 4h11M6 16l4-4 3 3 2-2 5 5"/><circle cx="15" cy="9" r="1"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/>',
     left: '<path d="m14 6-6 6 6 6"/>',
     right: '<path d="m10 6 6 6-6 6"/>',
@@ -185,8 +184,8 @@
 
   function renderHeader() {
     header.innerHTML =
-      '<button type="button" class="brand" data-action="home"><span class="brand-icon">' + icon('archive') +
-      '</span><span>拾光档案</span></button>' +
+      '<button type="button" class="brand" data-action="home"><img class="brand-icon" src="./icon-192.png" alt="" width="42" height="42">' +
+      '<span>拾光档案</span></button>' +
       '<nav class="tabs" aria-label="主导航">' +
       action('home', '年度相册', null, 'tab', route.page !== 'records' ? 'aria-current="page"' : '') +
       action('records', '整理记录', null, 'tab', route.page === 'records' ? 'aria-current="page"' : '') +
