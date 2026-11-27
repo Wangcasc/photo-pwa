@@ -30,7 +30,7 @@ targets:
       path: PhotoArchive/Info.plist
       properties:
         CFBundleDisplayName: PhotoArchive
-        CFBundleShortVersionString: "1.0"
+        CFBundleShortVersionString: "1.1"
         CFBundleVersion: "1"
         LSRequiresIPhoneOS: true
         NSPhotoLibraryUsageDescription: 拾光档案需要读取你授权的照片，以便按日期浏览和整理。照片保留在设备中。

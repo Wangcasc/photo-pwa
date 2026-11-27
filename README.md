@@ -5,7 +5,7 @@
 在本目录运行 `python server.py`，再打开 [本机预览](http://127.0.0.1:8782/)。使用 Python 3.10 或以上版本。首次成功打开后，应用和示例照片会缓存到设备。浏览器支持时可以将应用添加到主屏幕，手机安装时需要通过 HTTPS 提供页面。
 
 - 轮盘支持点击侧边相册、左右滑动和方向键。打开年度相册后可以按月翻页、点日期看照片和更换封面。照片轮盘约每 5.6 秒切换，拖动、悬停或打开弹窗时暂停。
-- 从首页清理全部照片，也可以按年、月、日进入清理。右滑中央照片或点击「加入待删除」，在清单中复核和撤回，再确认删除。
+- 从首页清理全部照片，也可以按年、月、日进入清理。向上大幅滑动中央照片或点击垃圾桶按钮加入待删除，在清单中复核和撤回，再确认删除。顶部的布局按钮可以切换竖向轮盘、横向轮盘和单张大图。
 - 清理页的「恢复上一张」会把当前范围内最近加入待删除的照片放回轮盘中央，即使已经划完这一组。已确认删除的照片不在此功能的范围内。
 - 手机首页点「从系统相册选照片」，在 Safari 的系统选单里选「照片图库」后多选。应用会用选中的照片生成真实年度相册，可用「继续从相册选照片」补选。日期优先使用 EXIF 拍摄时间，无有效 EXIF 时使用文件修改时间。浏览器以 IndexedDB 保存导入副本、待删除清单、主题和记录。
 - iOS 的浏览器和 PWA 通过系统选图器读取你主动选择的照片。待删除列表可以点开大图对照，系统原件在 iPhone 的「照片」中删除。应用内的「移除本机副本」只清理浏览器副本。
@@ -24,7 +24,7 @@
 
 把本目录推送到 GitHub 私有仓库。在仓库的 **Actions → iPhone personal test package → Run workflow** 手动运行构建。成功后，从 **Artifacts** 下载 `PhotoArchive-unsigned`，解压得到 `PhotoArchive-unsigned.ipa`。工作流生成 iPhone 真机包，Apple 账号信息留在本地签名工具中。
 
-在 Windows 上用 AltServer 安装 AltStore Classic，把 IPA 保存到 iPhone 的「文件」，再在 AltStore 的 **My Apps → +** 选择该 IPA，用自己的 Apple 账号签名安装。个人签名通常需要每 7 天刷新一次，可在 **My Apps → Refresh All** 刷新现有应用。设备要求 iOS 17 或以上，按 AltStore 和系统提示开启开发者模式。首次验证可以用专门拍的测试照片检查相册权限和删除流程。
+Windows 上可通过 AltServer 托盘菜单的 **Sideload .ipa** 直接用自己的 Apple 账号签名安装。也可以在 iPhone 上用 AltStore Classic 的 **My Apps → +** 导入 IPA。个人签名通常需要每 7 天刷新一次，可再次用 AltServer 覆盖安装，或在 AltStore 里为它管理的应用点 **Refresh All**。设备要求 iOS 17 或以上，按系统提示开启开发者模式。
 
 [AltStore Classic 项目说明](https://github.com/altstoreio/AltStore) · [Apple 免费个人签名限制](https://developer.apple.com/support/compare-memberships/)
 

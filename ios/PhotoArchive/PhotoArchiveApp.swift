@@ -33,6 +33,7 @@ final class ArchiveController: UIViewController, WKNavigationDelegate {
         web.isOpaque = false
         web.backgroundColor = UIColor(red: 17/255, green: 14/255, blue: 12/255, alpha: 1)
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.bounces = false
         web.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(web)
         NSLayoutConstraint.activate([

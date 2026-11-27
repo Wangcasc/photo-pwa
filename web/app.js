@@ -31,6 +31,9 @@
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 11h18m-13 5h2m4 0h2"/>',
     refresh: '<path d="M20 7v5h-5m5 0a8 8 0 1 0-2 6"/>',
     undo: '<path d="M8 5 3 10l5 5M3 10h11a6 6 0 0 1 0 12"/>',
+    up: '<path d="m6 14 6-6 6 6"/>',
+    down: '<path d="m6 10 6 6 6-6"/>',
+    layout: '<rect x="8" y="3" width="8" height="18" rx="2"/><path d="M4 7v10m16-10v10"/>',
     account: '<circle cx="12" cy="8" r="3.2"/><path d="M5 20v-1a7 7 0 0 1 14 0v1"/>',
     expand: '<path d="M9 4H4v5m11-5h5v5m0 6v5h-5M4 15v5h5"/>',
     lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>'
@@ -43,8 +46,10 @@
   const number = value => new Intl.NumberFormat('zh-CN').format(value);
   const monthNames = ['一月', '二月', '三月', '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月'];
   const englishMonths = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const deckLayouts = {vertical: '竖向轮盘', horizontal: '横向轮盘', single: '单张大图'};
+  const compact = matchMedia('(max-width: 620px)');
   const initial = {
-    theme: 'amber', autoplay: !motion.matches, pending: [], demoHidden: [], events: [],
+    theme: 'amber', autoplay: !motion.matches, deckLayout: null, pending: [], demoHidden: [], events: [],
     covers: {}, sourcePreference: null, syncURL: '', syncAccount: '', syncProgress: null
   };
   const defaultProfile = {id: 'default', name: '本机账号'};
@@ -67,7 +72,7 @@
   let years = [];
   let slide = 0;
   let autoplayTimer;
-  let rotationDirection = 1;
+  const cardMotion = new WeakMap();
   let pointer;
   let hover = false;
   let busy = false;
@@ -88,6 +93,8 @@
     (symbol ? icon(symbol) : '') + (label ? '<span>' + escape(label) + '</span>' : '') + '</button>';
   const glyph = (id, label, symbol, classes = '', options = '') =>
     action(id, '', symbol, 'icon-button ' + classes, 'aria-label="' + escape(label) + '" title="' + escape(label) + '" ' + options);
+  const photoLayout = () => Object.hasOwn(deckLayouts, state.deckLayout) ? state.deckLayout :
+    library.native || compact.matches ? 'vertical' : 'horizontal';
   const listFor = current => {
     if (current.date) return byDay.get(current.date) || [];
     if (current.year && current.month) return byMonth.get(library.monthKey(current.year, current.month)) || [];
@@ -306,33 +313,32 @@
         .map(day => '<b class="weekday">' + day + '</b>').join('') + cells + '</div></div></section>';
   }
 
-  function photoCard(photo, offset, canSwipe) {
+  function photoCard(photo, offset, isCleaning) {
     return '<button type="button" class="picture-card" data-wheel-item="' + escape(photo.id) + '" data-action="' + (offset === 0 ? 'preview' : offset < 0 ? 'photo-prev' : 'photo-next') +
       '" data-offset="' + offset + '" data-focus="picture-' + offset + '" style="--offset:' + offset +
       ';--distance:' + Math.abs(offset) + '" aria-label="' + escape(offset === 0 ? '放大当前照片' : offset < 0 ? '上一张' : '下一张') + '">' +
-      '<span class="picture-inner">' + imageTag(photo, offset === 0 && !canSwipe) + '<span class="picture-placeholder">' + icon('photo') +
-      '</span></span>' + (offset === 0 && canSwipe ? '<span class="swipe-marker">' + icon('trash') + ' 待删除</span>' : '') + '</button>';
+      '<span class="picture-inner">' + imageTag(photo) + '<span class="picture-placeholder">' + icon('photo') +
+      '</span></span>' + (isCleaning ? '<span class="swipe-marker" aria-hidden="true">' + icon('trash') + ' 待删除</span>' : '') + '</button>';
   }
   function deckContent() {
     const deck = visibleDeck();
     const index = wrap(slide, deck.length);
     const photo = deck[index];
     const isCleaning = route.page === 'clean';
+    const layout = photoLayout();
     if (!photo) {
       return empty(isCleaning && activePending().length ? '这一组已浏览完，待删除项可继续复核。' : '此范围内暂无照片');
     }
-    const offsets = deck.length > 2 ? [-1, 1, 0] : deck.length === 2 ? [1, 0] : [0];
-    const label = photo.source === 'demo' ? photo.name : library.dateLabel(photo.date);
-    return '<div class="photo-wheel" data-gesture="photo" aria-label="照片轮盘"><div class="orbit orbit-one"></div><div class="wheel-axis"></div>' +
+    const offsets = layout === 'single' || deck.length === 1 ? [0] : deck.length === 2 ? [1, 0] : [-1, 1, 0];
+    return '<div class="photo-wheel" data-gesture="photo" aria-label="' + deckLayouts[layout] + '">' +
       offsets.map(offset => photoCard(deck[wrap(index + offset, deck.length)], offset, isCleaning)).join('') + '</div>' +
-      '<div class="photo-caption"><span><strong>' + escape(label) + '</strong><small>' +
-      escape(photo.source === 'demo' ? library.dateLabel(photo.date) : photo.name || '') +
-      '</small></span><span class="photo-index">' + (index + 1) + ' / ' + number(deck.length) + '</span></div>' +
-      '<div class="deck-controls">' + glyph('photo-prev', '上一张', 'left', 'round', deck.length > 1 ? '' : 'disabled') +
+      '<div class="deck-dock"><div class="photo-caption"><strong>' + escape(library.dateLabel(photo.date)) +
+      '</strong><span class="photo-index">' + (index + 1) + ' / ' + number(deck.length) + '</span></div>' +
+      '<div class="deck-controls">' + glyph('photo-prev', '上一张', layout === 'vertical' ? 'up' : 'left', 'round', deck.length > 1 ? '' : 'disabled') +
       glyph('toggle-play', state.autoplay ? '暂停轮播' : '播放轮播', state.autoplay ? 'pause' : 'play', 'round',
         'aria-pressed="' + state.autoplay + '" ' + (deck.length > 1 ? '' : 'disabled')) +
-      glyph('photo-next', '下一张', 'right', 'round', deck.length > 1 ? '' : 'disabled') +
-      (isCleaning ? action('queue-current', '加入待删除', 'trash', 'outline') : '') + '</div>';
+      glyph('photo-next', '下一张', layout === 'vertical' ? 'down' : 'right', 'round', deck.length > 1 ? '' : 'disabled') +
+      (isCleaning ? glyph('queue-current', '加入待删除', 'trash', 'round queue-photo') : '') + '</div></div>';
   }
   function scopeLabel() {
     if (route.date) return library.dateLabel(route.date);
@@ -341,14 +347,16 @@
   }
   function deckScreen() {
     const isCleaning = route.page === 'clean';
-    const pending = activePending();
-    return breadcrumb(isCleaning ? scopeLabel() : albumTitle(route.year) + '相册') +
-      '<section class="page-head"><div><h1>' + escape(isCleaning ? '清理照片' : route.date ? library.dateLabel(route.date) : albumTitle(route.year) + '照片') +
-      '</h1><p>' + (isCleaning ? '右滑中间照片，将它加入待删除。' : listFor(route).length + ' 张照片') + '</p></div><div class="page-actions">' +
-      (isCleaning ? action('undo-last', '恢复上一张', 'undo', 'outline', (lastPendingInScope() ? '' : 'disabled') +
-        ' data-focus="undo-last"') + action('review', '待删除 ' + pending.length, 'trash', 'primary')
+    const title = isCleaning ? '清理照片' : route.date ? library.dateLabel(route.date) : albumTitle(route.year) + '照片';
+    return '<section class="deck-head">' + glyph('back', '返回', 'left', 'round') +
+      '<div class="deck-heading"><h1>' + escape(title) + '</h1>' +
+      (isCleaning ? '<span>' + escape(scopeLabel()) + '</span>' : '') + '</div><div class="page-actions">' +
+      glyph('deck-layout', '照片布局', 'layout', 'round') +
+      (isCleaning ? glyph('undo-last', '恢复上一张', 'undo', 'round', lastPendingInScope() ? '' : 'disabled') +
+        action('review', '待删除 ' + activePending().length, 'trash', 'primary deck-review')
         : action('clean-here', '清理照片', 'clean', 'primary', listFor(route).length ? '' : 'disabled')) + '</div></section>' +
-      '<section class="deck-stage" id="deck-stage">' + deckContent() + '</section>';
+      '<span class="visually-hidden" id="deck-status" role="status" aria-live="polite"></span>' +
+      '<section class="deck-stage" id="deck-stage" data-layout="' + photoLayout() + '">' + deckContent() + '</section>';
   }
 
   function eventMonth(event) {
@@ -425,9 +433,10 @@
   }
 
   function hydrate(container) {
-    for (const image of container.querySelectorAll('img[data-image]')) {
+    for (const image of container.querySelectorAll('img[data-image]:not([data-requested])')) {
       const photo = byId.get(image.dataset.image);
       if (!photo) continue;
+      image.dataset.requested = '';
       image.addEventListener('error', () => { image.hidden = true; }, {once: true});
       library.imageUrl(photo, image.dataset.full === '1').then(url => {
         if (url && image.isConnected) image.src = url;
@@ -454,6 +463,7 @@
     }
   }
   function render() {
+    document.documentElement.dataset.page = route.page;
     renderHeader();
     keepFocus(view, {home, calendar, day: deckScreen, clean: deckScreen, records}[route.page] || home);
     const months = $('.months');
@@ -464,12 +474,55 @@
     }
     schedule();
   }
-  function renderDeck() {
+  function renderDeck(direction = 0) {
     const stage = $('#deck-stage');
     if (!stage) return;
-    stage.style.setProperty('--rotation-direction', rotationDirection);
-    replaceWheel(stage, deckContent, '.picture-card', 'wheelItem', 850);
+    const focus = stage.contains(document.activeElement) ? document.activeElement : null;
+    const template = document.createElement('template');
+    template.innerHTML = deckContent();
+    const oldCards = new Map([...stage.querySelectorAll('.photo-wheel .picture-card')].map(card => [
+      card.dataset.wheelItem, {card, transform: motion.matches ? '' : getComputedStyle(card).transform}
+    ]));
+    stage.dataset.layout = photoLayout();
+    for (const fresh of template.content.querySelectorAll('.picture-card')) {
+      const previous = oldCards.get(fresh.dataset.wheelItem);
+      if (!previous) continue;
+      const {card} = previous;
+      cardMotion.get(card)?.cancel();
+      card.className = fresh.className;
+      for (const name of ['style', 'data-offset', 'data-action', 'data-focus', 'aria-label']) {
+        card.setAttribute(name, fresh.getAttribute(name));
+      }
+      fresh.replaceWith(card);
+    }
+    stage.replaceChildren(template.content);
+    hydrate(stage);
+    if (focus) {
+      const target = focus.dataset.focus ? stage.querySelector('[data-focus="' + CSS.escape(focus.dataset.focus) + '"]') :
+        stage.querySelector('[data-action="' + CSS.escape(focus.dataset.action || '') + '"]');
+      target?.focus({preventScroll: true});
+    }
+    if (!motion.matches) {
+      for (const card of stage.querySelectorAll('.picture-card')) {
+        const previous = oldCards.get(card.dataset.wheelItem);
+        if (previous && previous.transform !== getComputedStyle(card).transform) {
+          cardMotion.set(card, card.animate([{transform: previous.transform}, {transform: getComputedStyle(card).transform}],
+            {duration: 340, easing: 'cubic-bezier(.22,.76,.28,1)'}));
+        } else if (!previous && card.dataset.offset === '0' && direction) {
+          cardMotion.set(card, card.animate([{opacity: .2, translate: (direction * 22) + 'px 0'}, {opacity: 1, translate: '0 0'}],
+            {duration: 260, easing: 'ease-out'}));
+        }
+      }
+    }
     schedule();
+  }
+
+  function renderQueue() {
+    const reviewButton = $('.deck-review');
+    if (reviewButton) reviewButton.querySelector('span').textContent = '待删除 ' + activePending().length;
+    const undo = $('.deck-head [data-action="undo-last"]');
+    if (undo) undo.disabled = !lastPendingInScope();
+    renderDeck(1);
   }
 
   function navigate(next, addHistory = true) {
@@ -517,9 +570,8 @@
   function rotatePhoto(direction) {
     const length = visibleDeck().length;
     if (length < 2 || busy) return;
-    rotationDirection = direction;
     slide = wrap(slide + direction, length);
-    renderDeck();
+    renderDeck(direction);
   }
   function schedule() {
     clearTimeout(autoplayTimer);
@@ -688,25 +740,53 @@
     for (const receipt of receipts) await library.bridge('acknowledge', {id: receipt.event.id});
   }
 
-  function markCurrent(card = $('.picture-card[data-offset="0"]')) {
+  async function markCurrent(card = $('.photo-wheel .picture-card[data-offset="0"]')) {
     const photo = currentPhoto();
-    if (!photo || state.pending.includes(photo.id) || busy) return;
+    if (route.page !== 'clean' || !photo || state.pending.includes(photo.id) || busy) return;
     busy = true;
-    schedule();
-    const animation = card && !motion.matches ? card.animate([
-      {transform: getComputedStyle(card).transform, opacity: 1},
-      {transform: 'translate3d(' + (innerWidth + card.offsetWidth) + 'px, -36%, 0) rotate(21deg)', opacity: 0}
-    ], {duration: 330, easing: 'cubic-bezier(.24,.65,.4,1)', fill: 'forwards'}) : null;
-    Promise.resolve(animation?.finished).catch(() => {}).then(async () => {
-      const next = {...state, pending: [...state.pending, photo.id]};
-      await persist(next);
-      state = next;
-      toast('已加入待删除');
-    }).catch(() => toast('无法写入待删除列表。')).finally(() => {
-      animation?.cancel();
+    const originalSlide = slide;
+    const previousPending = state.pending;
+    if (card && !motion.matches) liftFromDeck(card);
+    state = {...state, pending: [...previousPending, photo.id]};
+    slide = Math.min(slide, Math.max(0, visibleDeck().length - 1));
+    renderQueue();
+    try {
+      await persist();
+      announce('已加入待删除');
+    } catch {
+      state = {...state, pending: previousPending};
+      if (route.page === 'clean') {
+        slide = originalSlide;
+        renderQueue();
+      }
+      toast('无法写入待删除列表。');
+    } finally {
       busy = false;
-      render();
-    });
+      flushRefresh();
+      schedule();
+    }
+  }
+
+  function liftFromDeck(card) {
+    const rect = card.getBoundingClientRect();
+    const ghost = document.createElement('div');
+    ghost.className = 'photo-exit';
+    ghost.setAttribute('aria-hidden', 'true');
+    Object.assign(ghost.style, {left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px'});
+    ghost.append(card.querySelector('.picture-inner'));
+    document.body.append(ghost);
+    ghost.animate([
+      {transform: 'translate3d(0,0,0)', opacity: 1},
+      {transform: 'translate3d(14px,-' + (rect.bottom + 32) + 'px,0) rotate(7deg) scale(.9)', opacity: .28}
+    ], {duration: 285, easing: 'cubic-bezier(.24,.64,.38,1)', fill: 'forwards'}).finished
+      .catch(() => {}).finally(() => ghost.remove());
+  }
+
+  function announce(message) {
+    const status = $('#deck-status');
+    if (!status) return;
+    status.textContent = '';
+    requestAnimationFrame(() => { status.textContent = message; });
   }
 
   async function restoreLast() {
@@ -718,8 +798,8 @@
       const next = {...state, pending: state.pending.filter(value => value !== id)};
       state = await persist(next) || next;
       slide = Math.max(0, visibleDeck().findIndex(photo => photo.id === id));
-      render();
-      toast('已恢复上一张');
+      renderQueue();
+      announce('已恢复上一张');
     } catch {
       toast('无法恢复，请检查本机存储后重试。');
     } finally {
@@ -756,7 +836,8 @@
         ';--swatch-2:' + theme.colors[1] + ';--swatch-3:' + theme.colors[2] + '"><i></i><i></i></span><span>' +
         escape(theme.name) + '</span></button>').join('') + '</div></section>' +
       '<section class="setting-group"><label class="setting-row"><span>照片自动轮播</span><input id="autoplay" type="checkbox" ' +
-      (state.autoplay ? 'checked' : '') + '></label><div class="setting-row"><span>' + sourceName() + '</span>' +
+      (state.autoplay ? 'checked' : '') + '></label><div class="setting-row"><span>照片布局</span>' +
+      action('deck-layout', deckLayouts[photoLayout()], 'layout', 'outline') + '</div><div class="setting-row"><span>' + sourceName() + '</span>' +
       action(source === 'demo' ? 'show-personal' : 'show-demo', source === 'demo' ? (library.native ? '返回系统相册' : '查看导入照片') : '体验示例', null, 'outline') +
       '</div>' + (library.native ? '' : '<div class="setting-row"><span>整理来源</span><div class="page-actions">' +
         (mobilePicker ? action('source', sourceActionName(), 'photo', 'outline') : '') + targetButton('outline') +
@@ -1008,7 +1089,7 @@
   function click(event) {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
-    if (busy || performance.now() < suppressClicksUntil) {
+    if (busy || (performance.now() < suppressClicksUntil && button.closest('[data-gesture]'))) {
       event.preventDefault();
       return;
     }
@@ -1040,6 +1121,20 @@
       'photo-prev': () => rotatePhoto(-1),
       'photo-next': () => rotatePhoto(1),
       'toggle-play': () => { state.autoplay = !state.autoplay; void save(); renderDeck(); },
+      'deck-layout': () => {
+        showPanel('deck-layout', panelHeader('照片布局') + '<div class="layout-options">' +
+          Object.entries(deckLayouts).map(([key, label]) => action('pick-layout', label, key === photoLayout() ? 'check' : null,
+            'outline', 'data-id="' + key + '" aria-pressed="' + (key === photoLayout()) + '"')).join('') + '</div>');
+      },
+      'pick-layout': () => {
+        if (!Object.hasOwn(deckLayouts, id)) return;
+        state.deckLayout = id;
+        void save();
+        if ($('#deck-stage')) {
+          renderDeck();
+          panel.close();
+        } else settings();
+      },
       'queue-current': () => markCurrent(),
       'undo-last': restoreLast,
       review: openReview,
@@ -1078,61 +1173,75 @@
   }
   function gestureStart(event) {
     const target = event.target.closest('[data-gesture]');
-    if (!target || busy || pointer || event.button !== 0) return;
-    pointer = {target, id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dragging: false,
-      card: event.target.closest('.picture-card[data-offset="0"]')};
+    if (!target || busy || pointer || event.button !== 0 || !event.isPrimary) return;
+    pointer = {target, id: event.pointerId, x: event.clientX, y: event.clientY, axis: null,
+      card: event.target.closest('.picture-card[data-offset="0"]'),
+      photo: target.dataset.gesture === 'photo'};
     schedule();
   }
+  const liftThreshold = () => Math.min(128, Math.max(72, innerHeight * .14));
   function gestureMove(event) {
     if (!pointer || pointer.id !== event.pointerId || busy) return;
     const dx = event.clientX - pointer.x;
     const dy = event.clientY - pointer.y;
-    if (!pointer.dragging && Math.max(Math.abs(dx), Math.abs(dy)) < 9) return;
-    if (!pointer.dragging && Math.abs(dy) > Math.abs(dx)) {
-      pointer = null;
-      schedule();
-      return;
-    }
-    if (!pointer.dragging) {
-      pointer.dragging = true;
+    if (!pointer.axis) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      pointer.axis = Math.abs(dy) > Math.abs(dx) ? 'y' : 'x';
       pointer.target.setPointerCapture(event.pointerId);
+      if (pointer.card) {
+        cardMotion.get(pointer.card)?.cancel();
+        pointer.card.classList.add('dragging-photo');
+      }
     }
-    pointer.dx = dx;
-    if (pointer.card && route.page === 'clean') {
-      pointer.card.style.setProperty('--drag', dx + 'px');
-      pointer.card.style.setProperty('--tilt', dx / 15 + 'deg');
-      pointer.card.classList.toggle('wants-delete', dx > 30);
+    if (pointer.card) {
+      const upward = pointer.axis === 'y' && route.page === 'clean' && dy < 0;
+      const moveX = pointer.axis === 'x' ? dx * .64 : dx * .22;
+      const moveY = pointer.axis === 'y' ? (upward ? dy : dy * .56) : dy * .14;
+      pointer.card.style.setProperty('--drag-x', moveX + 'px');
+      pointer.card.style.setProperty('--drag-y', moveY + 'px');
+      pointer.card.style.setProperty('--tilt', Math.max(-9, Math.min(9, moveX / 18)) + 'deg');
+      pointer.card.classList.toggle('wants-delete', upward && -dy >= liftThreshold());
     }
   }
   function gestureEnd(event) {
     if (!pointer || pointer.id !== event.pointerId) return;
-    const {target, dx, card, dragging} = pointer;
+    const {target, x, y, card, axis, photo} = pointer;
     pointer = null;
-    if (dragging) suppressClicksUntil = performance.now() + 240;
-    const threshold = Math.min(116, innerWidth * .26);
-    if (event.type !== 'pointercancel' && dragging && Math.abs(dx) > 44) {
-      const direction = dx < 0 ? 1 : -1;
-      if (target.dataset.gesture === 'photo') {
-        if (route.page === 'clean' && card && dx >= threshold) {
-          markCurrent(card);
-          return;
-        }
-        if (route.page !== 'clean' || dx < 0 || !card) rotatePhoto(direction);
-      } else if (target.dataset.gesture === 'year') {
-        chooseYear(years[wrap(years.indexOf(selectedYear) + direction, years.length)]);
-      } else monthChange(route.month + direction);
+    const dx = event.clientX - x;
+    const dy = event.clientY - y;
+    if (axis) suppressClicksUntil = performance.now() + 200;
+    const valid = event.type === 'pointerup' && axis && target.isConnected;
+    const distance = axis === 'x' ? dx : dy;
+    const direction = distance < 0 ? 1 : -1;
+    const lift = photo && card && route.page === 'clean' && axis === 'y' && dy < 0;
+    if (valid && lift && -dy >= liftThreshold()) {
+      void markCurrent(card);
+      return;
     }
-    card?.style.removeProperty('--drag');
-    card?.style.removeProperty('--tilt');
-    card?.classList.remove('wants-delete');
+    const change = valid && Math.abs(distance) > 48 && !lift;
+    if (change && photo && (axis === 'x' || photoLayout() === 'vertical') && visibleDeck().length > 1) {
+      rotatePhoto(direction);
+    } else {
+      card?.classList.remove('dragging-photo', 'wants-delete');
+      for (const name of ['--drag-x', '--drag-y', '--tilt']) card?.style.removeProperty(name);
+      if (change && !photo && axis === 'x') {
+        if (target.dataset.gesture === 'year') chooseYear(years[wrap(years.indexOf(selectedYear) + direction, years.length)]);
+        else monthChange(route.month + direction);
+      }
+    }
+    flushRefresh();
     schedule();
   }
 
   document.addEventListener('click', click);
   view.addEventListener('pointerdown', gestureStart);
+  view.addEventListener('contextmenu', event => { if (event.target.closest('[data-gesture]')) event.preventDefault(); });
   window.addEventListener('pointermove', gestureMove);
   window.addEventListener('pointerup', gestureEnd);
   window.addEventListener('pointercancel', gestureEnd);
+  view.addEventListener('lostpointercapture', event => {
+    if (event.target === pointer?.target) gestureEnd(event);
+  });
   view.addEventListener('pointerover', event => {
     if (event.pointerType === 'mouse' && event.target.closest('.photo-wheel')) {
       hover = true;
@@ -1214,12 +1323,12 @@
   window.addEventListener('online', renderHeader);
   window.addEventListener('offline', renderHeader);
   window.archiveNativeLibraryChanged = () => {
-    if (busy || startup) refreshRequested = true;
+    if (busy || startup || pointer) refreshRequested = true;
     else refresh().catch(() => {});
   };
 
   function flushRefresh() {
-    if (refreshRequested && !startup && !busy) {
+    if (refreshRequested && !startup && !busy && !pointer) {
       refreshRequested = false;
       refresh().catch(() => {});
     }
@@ -1301,5 +1410,6 @@
       navigator.serviceWorker.register('./sw.js').then(result => { registration = result; }).catch(() => {});
     }
   }
+  compact.addEventListener('change', () => { if ($('#deck-stage')) renderDeck(); });
   void init();
 })();
