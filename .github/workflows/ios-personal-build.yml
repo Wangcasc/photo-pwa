@@ -20,8 +20,16 @@ jobs:
           xcodegen generate
 
       - name: Compile for iPhone
-        run: |
-          xcodebuild +            -project ios/PhotoArchive.xcodeproj +            -scheme PhotoArchive +            -configuration Release +            -sdk iphoneos +            -destination 'generic/platform=iOS' +            -derivedDataPath "$RUNNER_TEMP/photo-archive-build" +            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" +            build
+        run: >-
+          xcodebuild
+          -project ios/PhotoArchive.xcodeproj
+          -scheme PhotoArchive
+          -configuration Release
+          -sdk iphoneos
+          -destination 'generic/platform=iOS'
+          -derivedDataPath "$RUNNER_TEMP/photo-archive-build"
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          build
 
       - name: Package the unsigned device build
         run: |
