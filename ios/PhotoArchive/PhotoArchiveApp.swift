@@ -89,6 +89,15 @@ final class ArchiveController: UIViewController, WKNavigationDelegate {
 
     func stopMedia(token: String) { media.stop(token: token) }
 
+    func zoomMedia(token: String, zoom: [String: Double]) {
+        guard let scale = zoom["scale"], let x = zoom["x"], let y = zoom["y"], let viewport = zoom["viewport"],
+              [scale, x, y, viewport].allSatisfy(\.isFinite), (1...4).contains(scale), viewport > 0 else { return }
+        let units = web.bounds.width / viewport
+        media.zoom(token: token, scale: scale, x: x * units, y: y * units)
+    }
+
+    func pauseMedia(token: String, paused: Bool) { media.setPaused(token: token, paused: paused) }
+
     @objc private func stopWhenInactive() { media.end(failed: false) }
 }
 
@@ -155,8 +164,17 @@ private final class ArchiveBridge: NSObject, WKScriptMessageHandler {
             guard let controller, let id = payload["id"] as? String, let token = payload["token"] as? String,
                   let bounds = payload["bounds"] as? [String: Double] else { throw ArchiveBridgeError("无法播放这个媒体项目。") }
             try controller.playMedia(id: id, token: token, bounds: bounds)
+            if let zoom = payload["zoom"] as? [String: Double] { controller.zoomMedia(token: token, zoom: zoom) }
         case "stopMedia":
             if let token = payload["token"] as? String { controller?.stopMedia(token: token) }
+        case "zoomMedia":
+            if let token = payload["token"] as? String, let zoom = payload["zoom"] as? [String: Double] {
+                controller?.zoomMedia(token: token, zoom: zoom)
+            }
+        case "pauseMedia":
+            if let token = payload["token"] as? String, let paused = payload["paused"] as? Bool {
+                controller?.pauseMedia(token: token, paused: paused)
+            }
         case "delete":
             guard let eventId = payload["eventId"] as? String else { throw ArchiveBridgeError("缺少整理记录编号。") }
             if let prior = try storage.receipts(for: profileId).first(where: { $0.event["id"] as? String == eventId }) {

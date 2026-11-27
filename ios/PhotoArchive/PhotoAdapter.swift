@@ -7,6 +7,7 @@ import WebKit
 final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
     let images = PHCachingImageManager()
     private var knownSizes: [String: Int64] = [:]
+    @MainActor private var sizeRequests: [String: Task<Int64?, Never>] = [:]
     var onChange: (() -> Void)?
 
     override init() {
@@ -99,12 +100,16 @@ final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
                 result[id] = known
                 continue
             }
-            guard let asset = asset(id), let size = await Self.measure(asset) else {
+            guard let asset = asset(id) else {
                 result[id] = NSNull()
                 continue
             }
+            let request = sizeRequests[id] ?? Task { await Self.measure(asset) }
+            sizeRequests[id] = request
+            let size = await request.value
+            sizeRequests.removeValue(forKey: id)
             knownSizes[id] = size
-            result[id] = size
+            result[id] = size.map { $0 as Any } ?? NSNull()
         }
         return result
     }
@@ -242,11 +247,11 @@ final class ArchiveScheme: NSObject, WKURLSchemeHandler {
             return
         }
         let full = query.contains { $0.name == "full" && $0.value == "1" }
-        let edge: CGFloat = full ? 1600 : 800
+        let edge: CGFloat = full ? 3200 : 800
         let options = PHImageRequestOptions()
         options.isNetworkAccessAllowed = false
         options.deliveryMode = .highQualityFormat
-        options.resizeMode = .fast
+        options.resizeMode = full ? .exact : .fast
         let key = ObjectIdentifier(task as AnyObject)
         running[key] = adapter.images.requestImage(for: asset, targetSize: CGSize(width: edge, height: edge),
                                                   contentMode: .aspectFit, options: options) { [weak self] image, info in

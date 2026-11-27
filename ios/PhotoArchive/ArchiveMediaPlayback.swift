@@ -10,7 +10,9 @@ final class ArchiveMediaPlayback: NSObject, PHLivePhotoViewDelegate {
     private var token: String?
     private var request: PHImageRequestID?
     private var surface: UIView?
+    private var content: UIView?
     private var player: AVPlayer?
+    private var paused = false
     private var liveView: PHLivePhotoView?
     private var observers: [NSObjectProtocol] = []
 
@@ -30,6 +32,10 @@ final class ArchiveMediaPlayback: NSObject, PHLivePhotoViewDelegate {
         surface.isHidden = true
         host.addSubview(surface)
         self.surface = surface
+        let content = UIView(frame: surface.bounds)
+        content.isUserInteractionEnabled = false
+        surface.addSubview(content)
+        self.content = content
 
         if asset.mediaType == .video {
             let options = PHVideoRequestOptions()
@@ -39,7 +45,7 @@ final class ArchiveMediaPlayback: NSObject, PHLivePhotoViewDelegate {
                     guard let self, self.token == token else { return }
                     self.request = nil
                     guard let item else { self.end(failed: true); return }
-                    self.showVideo(item, in: surface, token: token)
+                    self.showVideo(item, in: content, token: token)
                 }
             }
         } else if asset.mediaSubtypes.contains(.photoLive) {
@@ -48,17 +54,17 @@ final class ArchiveMediaPlayback: NSObject, PHLivePhotoViewDelegate {
             options.deliveryMode = .highQualityFormat
             let edge = max(frame.width, frame.height) * (host.window?.screen.scale ?? 2)
             request = adapter.images.requestLivePhoto(for: asset, targetSize: CGSize(width: edge, height: edge),
-                                                      contentMode: .aspectFill, options: options) { [weak self] livePhoto, info in
+                                                      contentMode: .aspectFit, options: options) { [weak self] livePhoto, info in
                 guard (info?[PHImageResultIsDegradedKey] as? Bool) != true else { return }
                 DispatchQueue.main.async {
                     guard let self, self.token == token else { return }
                     self.request = nil
                     guard let livePhoto else { self.end(failed: true); return }
-                    let live = PHLivePhotoView(frame: surface.bounds)
+                    let live = PHLivePhotoView(frame: content.bounds)
                     live.delegate = self
                     live.livePhoto = livePhoto
-                    live.contentMode = .scaleAspectFill
-                    surface.addSubview(live)
+                    live.contentMode = .scaleAspectFit
+                    content.addSubview(live)
                     surface.isHidden = false
                     self.liveView = live
                     live.startPlayback(with: .full)
@@ -69,14 +75,14 @@ final class ArchiveMediaPlayback: NSObject, PHLivePhotoViewDelegate {
         }
     }
 
-    private func showVideo(_ item: AVPlayerItem, in surface: UIView, token: String) {
+    private func showVideo(_ item: AVPlayerItem, in content: UIView, token: String) {
         let player = AVPlayer(playerItem: item)
         let layer = AVPlayerLayer(player: player)
-        layer.frame = surface.bounds
+        layer.frame = content.bounds
         layer.videoGravity = .resizeAspect
-        surface.backgroundColor = .black
-        surface.layer.addSublayer(layer)
-        surface.isHidden = false
+        surface?.backgroundColor = .black
+        content.layer.addSublayer(layer)
+        surface?.isHidden = false
         self.player = player
 
         let center = NotificationCenter.default
@@ -88,7 +94,18 @@ final class ArchiveMediaPlayback: NSObject, PHLivePhotoViewDelegate {
                 Task { @MainActor in if self?.token == token { self?.end(failed: true) } }
             }
         ]
-        player.play()
+        if !paused { player.play() }
+    }
+
+    func zoom(token expected: String, scale: CGFloat, x: CGFloat, y: CGFloat) {
+        guard token == expected else { return }
+        content?.transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: x, ty: y)
+    }
+
+    func setPaused(token expected: String, paused: Bool) {
+        guard token == expected else { return }
+        self.paused = paused
+        if paused { player?.pause() } else { player?.play() }
     }
 
     func stop(token expected: String? = nil) {
@@ -100,11 +117,13 @@ final class ArchiveMediaPlayback: NSObject, PHLivePhotoViewDelegate {
         observers.removeAll()
         player?.pause()
         player = nil
+        paused = false
         liveView?.delegate = nil
         liveView?.stopPlayback()
         liveView = nil
         surface?.removeFromSuperview()
         surface = nil
+        content = nil
     }
 
     func end(failed: Bool) {
