@@ -29,7 +29,7 @@ targets:
     info:
       path: PhotoArchive/Info.plist
       properties:
-        CFBundleDisplayName: 拾光档案
+        CFBundleDisplayName: PhotoArchive
         CFBundleShortVersionString: "1.0"
         CFBundleVersion: "1"
         LSRequiresIPhoneOS: true
