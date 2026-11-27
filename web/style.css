@@ -275,37 +275,47 @@ h1, h2, h3, p, figure { margin: 0; }
   min-height: 0; height: auto; flex: 1; width: 100%; max-width: 1150px; margin: 0 auto;
   touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; isolation: isolate; overflow: clip;
   container-type: size;
-  --card-width: min(74cqw, 710px, 112cqh);
-  --track-step: min(43cqw, 440px);
+  --card-width: min(55cqw, 560px, clamp(60cqh, calc(136cqh - 88px), 97cqh));
+  --track-step: calc(var(--card-width) * .95 + 5px);
+}
+.picture-card, .photo-exit {
+  --card-frame: color-mix(in srgb, var(--accent) 58%, var(--surface));
+  border: 1px solid var(--card-frame);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 15%, var(--surface));
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--background) 74%, transparent);
 }
 .picture-card {
   --drag-x: 0px; --drag-y: 0px; --tilt: 0deg;
   --track-x: calc(var(--offset) * var(--track-step)); --track-y: 0px;
-  width: var(--card-width); height: auto; aspect-ratio: 4 / 3; border-radius: 14px; z-index: 1;
+  width: var(--card-width); height: auto; aspect-ratio: 4 / 3; z-index: 1;
   transform: translate(-50%, -50%) translate3d(calc(var(--track-x) + var(--drag-x)), calc(var(--track-y) + var(--drag-y)), 0)
-    rotate(calc(var(--offset) * 7deg + var(--tilt)));
+    rotate(calc(var(--offset) * 7deg + var(--tilt))) scale(calc(1 - var(--distance) * .21));
   transition: transform 190ms cubic-bezier(.24,.8,.3,1);
   touch-action: none; -webkit-touch-callout: none;
 }
 .picture-card[data-offset="0"] { z-index: 2; }
 .picture-card.dragging-photo { z-index: 3; transition: none; will-change: transform; cursor: grabbing; }
-.picture-card:not([data-offset="0"]) { opacity: .49; }
+.picture-card:not([data-offset="0"]) { --card-frame: color-mix(in srgb, var(--accent) 39%, var(--surface)); }
+.picture-card:not([data-offset="0"]) :is(.picture-inner img, .media-badge) { opacity: .62; }
 .picture-inner {
-  position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; pointer-events: none;
-  overflow: hidden; background: #100e0e; box-shadow: 0 7px 25px #0006, inset 0 0 0 1px #ffffff22;
+  position: absolute; inset: 1px; display: grid; place-items: center; border-radius: 12px; pointer-events: none;
+  overflow: hidden; background: color-mix(in srgb, var(--accent) 5%, #100e0e);
 }
 .picture-inner img { object-fit: contain; position: absolute; inset: 0; z-index: 1; border-radius: inherit; -webkit-user-drag: none; }
 .picture-inner img[src]:not([hidden]) + .picture-placeholder { visibility: hidden; }
 .deck-stage[data-layout="vertical"] .photo-wheel {
-  --card-width: min(70cqw, 620px, 91cqh);
+  --card-width: min(63cqw, 540px, max(0px, calc(44cqh - 7px)));
   --card-right: clamp(16px, 5cqw, 80px);
   --card-left: calc(100% - var(--card-width) - var(--card-right));
+  --card-gap: clamp(6px, 1.3cqh, 12px);
 }
 .deck-stage[data-layout="vertical"] .picture-card {
   left: calc(var(--card-left) + var(--card-width) / 2);
-  --track-x: calc(var(--distance) * -1 * min(13cqw, 110px)); --track-y: calc(var(--offset) * 88%);
+  --track-x: calc(var(--distance) * -1 * min(15cqw, var(--card-width) * .3, 116px));
+  --track-y: calc(var(--offset) * (100% + var(--card-gap)));
 }
-.deck-stage[data-layout="single"] .photo-wheel { --card-width: min(95cqw, 960px, 124cqh); }
+.deck-stage[data-layout="single"] .photo-wheel { --card-width: min(91cqw, 900px, 116cqh); }
 .year-pointer, .wheel-pointer {
   position: absolute; width: 9px; height: 9px; z-index: 4; background: var(--accent);
   clip-path: polygon(0 100%, 50% 0, 100% 100%); pointer-events: none;
@@ -320,7 +330,7 @@ h1, h2, h3, p, figure { margin: 0; }
 .wheel-context-text strong { font-family: var(--serif); font-size: 24px; font-weight: 500; color: var(--ink); line-height: .94; }
 .wheel-capacity { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .deck-stage[data-layout="vertical"] .wheel-context {
-  inset: 49% auto auto 13px; width: max(0px, calc(var(--card-left) - 24px));
+  inset: 49% auto auto max(13px, calc(var(--card-left) - 105px));
   transform: translateY(-50%); justify-content: flex-start;
 }
 .deck-stage[data-layout="vertical"] .wheel-context .wheel-pointer { transform: rotate(90deg); }
@@ -337,7 +347,7 @@ h1, h2, h3, p, figure { margin: 0; }
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000;
   border-radius: inherit; z-index: 2; pointer-events: none;
 }
-.photo-exit { position: fixed; z-index: 20; pointer-events: none; border-radius: 15px; }
+.photo-exit { position: fixed; z-index: 20; pointer-events: none; }
 .delete-glow {
   position: absolute; inset: 0; z-index: 2; pointer-events: none; border-radius: inherit;
   opacity: var(--delete-progress, 0);
