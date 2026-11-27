@@ -1,0 +1,259 @@
+import Foundation
+import Photos
+import UIKit
+import WebKit
+
+final class PhotoAdapter: NSObject, PHPhotoLibraryChangeObserver {
+    let images = PHCachingImageManager()
+    private var knownSizes: [String: Int64] = [:]
+    var onChange: (() -> Void)?
+
+    override init() {
+        super.init()
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    deinit { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
+
+    func photoLibraryDidChange(_ changeInstance: PHChange) {
+        DispatchQueue.main.async { [weak self] in self?.onChange?() }
+    }
+
+    private var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+
+    @MainActor
+    func requestAccess(from controller: UIViewController) async {
+        switch status {
+        case .notDetermined:
+            _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        case .limited:
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: controller) { _ in
+                    continuation.resume()
+                }
+            }
+        case .denied:
+            if let settings = URL(string: UIApplication.openSettingsURLString) {
+                await UIApplication.shared.open(settings)
+            }
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    func list() async -> [String: Any] {
+        let current = status
+        let label: String
+        switch current {
+        case .authorized: label = "authorized"
+        case .limited: label = "limited"
+        case .notDetermined: label = "notDetermined"
+        case .restricted: label = "restricted"
+        case .denied: label = "denied"
+        @unknown default: label = "restricted"
+        }
+        guard current == .authorized || current == .limited else { return ["access": label, "photos": []] }
+        // Enumerate metadata away from the UI thread and leave image reads to the visible cards.
+        let items = await Task.detached(priority: .userInitiated) { () -> [[String: Any]] in
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            let assets = PHAsset.fetchAssets(with: .image, options: options)
+            let formatter = DateFormatter()
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = .current
+            formatter.dateFormat = "yyyy-MM-dd"
+            var rows: [[String: Any]] = []
+            rows.reserveCapacity(assets.count)
+            assets.enumerateObjects { asset, _, _ in
+                rows.append([
+                    "id": asset.localIdentifier,
+                    "date": asset.creationDate.map(formatter.string(from:)) ?? "undated",
+                    "source": "ios"
+                ])
+            }
+            return rows
+        }.value
+        return ["access": label, "photos": items]
+    }
+
+    func asset(_ id: String) -> PHAsset? {
+        let found = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+        return found?.mediaType == .image ? found : nil
+    }
+
+    @MainActor
+    func sizes(of ids: [String]) async -> [String: Any] {
+        var result: [String: Any] = [:]
+        for id in ids {
+            if let known = knownSizes[id] {
+                result[id] = known
+                continue
+            }
+            guard let asset = asset(id), let size = await Self.measure(asset) else {
+                result[id] = NSNull()
+                continue
+            }
+            knownSizes[id] = size
+            result[id] = size
+        }
+        return result
+    }
+
+    private static func measure(_ asset: PHAsset) async -> Int64? {
+        let resources = PHAssetResource.assetResources(for: asset)
+        // Count the original photo and its Live Photo video when present.
+        let photo = resources.first { $0.type == .photo } ?? resources.first { $0.type == .fullSizePhoto }
+        let video = resources.first { $0.type == .pairedVideo } ?? resources.first { $0.type == .fullSizePairedVideo }
+        guard let photo else { return nil }
+        var size: Int64 = 0
+        for resource in [photo, video].compactMap({ $0 }) {
+            guard let bytes = await ResourceRead().measure(resource) else { return nil }
+            size += bytes
+        }
+        return size
+    }
+
+    @MainActor
+    func delete(_ ids: [String], eventId: String) async throws -> DeletionReceipt {
+        let distinct = Array(Set(ids))
+        let targets = distinct.compactMap(asset)
+        guard !targets.isEmpty, targets.count == distinct.count,
+              targets.allSatisfy({ $0.canPerform(.delete) }) else {
+            throw PhotoAdapterError.unavailable
+        }
+        let bytes = distinct.compactMap { knownSizes[$0] }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets(targets as NSArray)
+            }
+        } catch {
+            throw PhotoAdapterError.rejected
+        }
+        for id in distinct { knownSizes.removeValue(forKey: id) }
+        return DeletionReceipt(ids: distinct, event: [
+            "id": eventId,
+            "at": ISO8601DateFormatter().string(from: Date()),
+            "source": "ios",
+            "count": targets.count,
+            "bytes": bytes.reduce(0, +),
+            "unknown": targets.count - bytes.count
+        ])
+    }
+}
+
+private enum PhotoAdapterError: LocalizedError {
+    case unavailable, rejected
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: return "部分照片已不可访问或无法删除，待删除列表已保留。"
+        case .rejected: return "系统未完成删除，待删除列表已保留。"
+        }
+    }
+}
+
+private final class ResourceRead {
+    private let manager = PHAssetResourceManager.default()
+    private let lock = NSLock()
+    private var received: Int64 = 0
+    private var continuation: CheckedContinuation<Int64?, Never>?
+
+    func measure(_ resource: PHAssetResource) async -> Int64? {
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = false
+        return await withCheckedContinuation { continuation in
+            self.continuation = continuation
+            let id = manager.requestData(for: resource, options: options, dataReceivedHandler: { data in
+                self.lock.lock()
+                self.received += Int64(data.count)
+                self.lock.unlock()
+            }, completionHandler: { error in
+                self.complete(success: error == nil)
+            })
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 8) {
+                if self.complete(success: false) { self.manager.cancelDataRequest(id) }
+            }
+        }
+    }
+
+    @discardableResult
+    private func complete(success: Bool) -> Bool {
+        lock.lock()
+        let pending = continuation
+        let size = received
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: success ? size : nil)
+        return pending != nil
+    }
+}
+
+final class ArchiveScheme: NSObject, WKURLSchemeHandler {
+    private let adapter: PhotoAdapter
+    private let directory = Bundle.main.resourceURL?.appendingPathComponent("web", isDirectory: true)
+    private var running: [ObjectIdentifier: PHImageRequestID] = [:]
+
+    init(adapter: PhotoAdapter) { self.adapter = adapter }
+
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let url = task.request.url, url.host == "app" else {
+            task.didFailWithError(URLError(.badURL))
+            return
+        }
+        if url.path == "/photo" {
+            servePhoto(url, task: task)
+            return
+        }
+        let path = url.path == "/" ? "index.html" : String(url.path.dropFirst())
+        guard !path.split(separator: "/").contains(".."),
+              let directory, let data = try? Data(contentsOf: directory.appendingPathComponent(path)) else {
+            task.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        let types = ["html": "text/html", "css": "text/css", "js": "text/javascript",
+                     "png": "image/png", "jpg": "image/jpeg", "woff2": "font/woff2",
+                     "webmanifest": "application/manifest+json"]
+        send(data, mime: types[url.pathExtension] ?? "text/html", to: task, url: url)
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+        let key = ObjectIdentifier(task as AnyObject)
+        if let id = running.removeValue(forKey: key) { adapter.images.cancelImageRequest(id) }
+    }
+
+    private func servePhoto(_ url: URL, task: WKURLSchemeTask) {
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let id = query.first(where: { $0.name == "asset" })?.value, let asset = adapter.asset(id) else {
+            task.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        let full = query.contains { $0.name == "full" && $0.value == "1" }
+        let edge: CGFloat = full ? 1600 : 800
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = false
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .fast
+        let key = ObjectIdentifier(task as AnyObject)
+        running[key] = adapter.images.requestImage(for: asset, targetSize: CGSize(width: edge, height: edge),
+                                                  contentMode: .aspectFit, options: options) { [weak self] image, info in
+            guard (info?[PHImageResultIsDegradedKey] as? Bool) != true else { return }
+            let data = image?.jpegData(compressionQuality: full ? 0.88 : 0.78)
+            DispatchQueue.main.async {
+                guard let self, self.running.removeValue(forKey: key) != nil else { return }
+                if let data {
+                    self.send(data, mime: "image/jpeg", to: task, url: url)
+                } else {
+                    task.didFailWithError(URLError(.resourceUnavailable))
+                }
+            }
+        }
+    }
+
+    private func send(_ data: Data, mime: String, to task: WKURLSchemeTask, url: URL) {
+        let encoding = mime.hasPrefix("text/") ? "utf-8" : nil
+        task.didReceive(URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: encoding))
+        task.didReceive(data)
+        task.didFinish()
+    }
+}

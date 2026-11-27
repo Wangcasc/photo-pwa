@@ -1,0 +1,9 @@
+__pycache__/
+data/
+ios/PhotoArchive.xcodeproj/
+ios/PhotoArchive/Info.plist
+ios/project.ci.yml
+DerivedData/
+build/
+*.ipa
+*.xcuserstate

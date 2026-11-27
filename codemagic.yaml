@@ -1,0 +1,61 @@
+workflows:
+  ios-build-check:
+    name: iOS simulator build check
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Generate Xcode project
+        script: |
+          set -eu
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd "$CM_BUILD_DIR/ios"
+          xcodegen generate
+      - name: Compile without Apple signing
+        script: |
+          set -eu
+          xcodebuild -project ios/PhotoArchive.xcodeproj -scheme PhotoArchive \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$CM_BUILD_DIR/build/simulator" CODE_SIGNING_ALLOWED=NO build
+
+  ios-testflight:
+    name: iOS internal TestFlight build
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: PhotoArchive
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: &archive_bundle_id com.example.photoarchive
+      vars:
+        APP_BUNDLE_ID: *archive_bundle_id
+    scripts:
+      - name: Generate signed-build project
+        script: |
+          set -eu
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd "$CM_BUILD_DIR/ios"
+          : "${PROJECT_BUILD_NUMBER:?Codemagic project build number is required}"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          spec = Path("project.yml").read_text(encoding="utf-8")
+          if spec.count("app.photoarchive.local") != 1:
+              raise SystemExit("Update the bundle identifier placeholder in the CI generation step.")
+          spec = spec.replace("app.photoarchive.local", os.environ["APP_BUNDLE_ID"])
+          spec = spec.replace('CFBundleVersion: "1"', 'CFBundleVersion: "${PROJECT_BUILD_NUMBER}"')
+          Path("project.ci.yml").write_text(spec, encoding="utf-8")
+          PY
+          xcodegen generate --spec project.ci.yml
+      - name: Configure signing and build IPA
+        script: |
+          set -eu
+          xcode-project use-profiles --project ios/PhotoArchive.xcodeproj
+          xcode-project build-ipa --project ios/PhotoArchive.xcodeproj --scheme PhotoArchive
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
