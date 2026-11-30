@@ -682,11 +682,18 @@
     schedule();
   }
 
-  function renderQueue() {
+  function updateQueueControls(waiting = false) {
     const reviewButton = $('.deck-review');
-    if (reviewButton) reviewButton.querySelector('span').textContent = '待删除 ' + activePending().length;
+    if (reviewButton) {
+      reviewButton.querySelector('span').textContent = '待删除 ' + activePending().length;
+      reviewButton.disabled = waiting;
+    }
     const undo = $('.deck-head [data-action="undo-last"]');
-    if (undo) undo.disabled = !lastPendingInScope();
+    if (undo) undo.disabled = waiting || !lastPendingInScope();
+  }
+
+  function renderQueue() {
+    updateQueueControls(busy);
     renderDeck(1);
   }
 
@@ -944,6 +951,7 @@
       toast('无法写入待删除列表。');
     } finally {
       busy = false;
+      updateQueueControls();
       flushRefresh();
       schedule();
     }
@@ -979,6 +987,7 @@
     const id = lastPendingInScope();
     if (!id) return;
     busy = true;
+    updateQueueControls(true);
     schedule();
     try {
       const pending = pendingSet();
@@ -994,6 +1003,7 @@
       toast('无法恢复，请检查本机存储后重试。');
     } finally {
       busy = false;
+      updateQueueControls();
       schedule();
     }
   }
