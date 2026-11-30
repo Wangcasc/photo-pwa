@@ -402,6 +402,21 @@ h1, h2, h3, p, figure { margin: 0; }
 .heat-summary { display: flex; align-items: center; gap: 8px; padding: 9px 3px 0; color: var(--muted); font-size: 13px; }
 .heat-summary strong { color: var(--ink); }
 .heat-swatch { display: inline-block; flex: none; width: 13px; height: 13px; border-radius: 4px; border: 1px solid var(--ink); background: var(--accent); }
+.daily-records .record-heatmap-head { margin-bottom: 3px; }
+.daily-summary { margin-bottom: 12px; color: var(--muted); font-size: 13px; }
+.record-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(3px, .9vw, 9px); }
+.record-days .weekday { color: var(--muted); }
+.record-day {
+  display: grid; align-content: start; gap: 3px; min-height: 60px; min-width: 0; padding: 5px clamp(3px, .85vw, 12px);
+  border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-size: 12px;
+  text-align: left; line-height: 1.1; font-variant-numeric: tabular-nums;
+}
+.record-day.active-day { color: var(--ink); background: color-mix(in srgb, var(--accent) 19%, var(--raised)); }
+.record-day:is(:hover, [aria-pressed="true"]).active-day { border-color: var(--accent); }
+.record-day[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 33%, var(--raised)); }
+.record-day :is(strong, small) { overflow-wrap: anywhere; }
+.record-day strong { font-size: clamp(10px, 2.9vw, 15px); }
+.record-day small { font-size: clamp(8px, 2.15vw, 12px); }
 .records-filter { margin-top: 15px; }
 .notice { color: var(--muted); font-size: 13px; margin: 14px 0; }
 .record-list { padding: 0; margin: 20px 0; list-style: none; }

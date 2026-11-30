@@ -124,7 +124,11 @@
     delete merged.syncToken;
     delete merged.synced;
     for (const key of Object.keys(next)) {
-      if (JSON.stringify(next[key]) !== JSON.stringify(previousState[key])) merged[key] = next[key];
+      if (key !== 'cleanProgress' && JSON.stringify(next[key]) !== JSON.stringify(previousState[key])) merged[key] = next[key];
+    }
+    merged.cleanProgress = {...current.cleanProgress};
+    for (const [key, position] of Object.entries(next.cleanProgress || {})) {
+      if (!merged.cleanProgress[key] || merged.cleanProgress[key].updated <= position.updated) merged.cleanProgress[key] = position;
     }
     const oldPending = new Set(previousState.pending || []);
     const newPending = new Set(next.pending);
@@ -479,7 +483,7 @@
   }
 
   window.archiveLibrary = {
-    native, bridge, samples, dateLabel, monthKey, formatBytes, uuid, summarize,
+    native, bridge, samples, dateKey, dateLabel, monthKey, formatBytes, uuid, summarize,
     list, loadState, saveState, importPhotos, imageUrl, mediaFile, invalidatePhotos,
     folderSupported, chooseFolder, folderInfo, scanFolder, requestFolderRead, removeFromFolder, folderReceipts,
     loadProfiles, saveProfiles, useProfile

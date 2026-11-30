@@ -54,7 +54,7 @@
   const compact = matchMedia('(max-width: 620px)');
   const initial = {
     theme: 'amber', autoplay: !motion.matches, deckLayout: null, pending: [], demoHidden: [], events: [],
-    covers: {}, sourcePreference: null, syncURL: '', syncAccount: '', syncProgress: null
+    covers: {}, cleanProgress: {}, sourcePreference: null, syncURL: '', syncAccount: '', syncProgress: null
   };
   const defaultProfile = {id: 'default', name: '本机账号'};
   let state = {...initial};
@@ -84,6 +84,7 @@
   let hover = false;
   let busy = false;
   let recordMonth = '';
+  let recordDay = '';
   let recordScope = 'account';
   let stateWrites = Promise.resolve();
   let toastTimer;
@@ -164,6 +165,43 @@
     const deck = visibleDeck();
     return deck[wrap(slide, deck.length)];
   };
+  const cleanSource = () => source === 'folder' ? 'folder:' + folder?.id : source;
+  const cleanScope = ({year, month, date}) => date ? {year, date} : month ? {year, month} : year ? {year} : {};
+  const cleanKey = scope => JSON.stringify([cleanSource(), cleanScope(scope)]);
+
+  function cleanIndex(deck, position) {
+    if (!position || !deck.length) return 0;
+    for (const id of [position.id, position.nextId]) {
+      if (!id) continue;
+      const index = deck.findIndex(photo => photo.id === id);
+      if (index >= 0) return index;
+    }
+    const nearest = deck.findIndex(photo => photo.date === 'undated' ||
+      position.date !== 'undated' && photo.date <= position.date);
+    return nearest >= 0 ? nearest : deck.length - 1;
+  }
+
+  function cleanAnchor(index = slide) {
+    if (route.page !== 'clean') return;
+    const deck = visibleDeck();
+    const photo = deck[index];
+    if (photo) return {id: photo.id, date: photo.date, nextId: deck[index + 1]?.id || null};
+  }
+
+  function withCleanProgress(next, position = cleanAnchor()) {
+    if (!position || route.page !== 'clean') return next;
+    const key = cleanKey(route);
+    return {...next, cleanProgress: {...next.cleanProgress, [key]: {
+      ...position, scope: cleanScope(route), source: cleanSource(), updated: Date.now()
+    }}};
+  }
+
+  function recentClean() {
+    const pending = pendingSet();
+    return Object.values(state.cleanProgress).filter(position => position.source === cleanSource())
+      .sort((a, b) => b.updated - a.updated)
+      .find(position => listFor(position.scope).some(photo => !pending.has(photo.id)));
+  }
   const activePending = () => state.pending.map(id => byId.get(id)).filter(Boolean).map(photo =>
     sizeInfo.has(photo.id) ? {...photo, bytes: sizeInfo.get(photo.id)} : photo
   );
@@ -211,7 +249,7 @@
   }
   const save = () => persist().catch(() => toast('无法保存更改，请检查本机存储。'));
 
-  function rebuild() {
+  function rebuild(position = cleanAnchor()) {
     const hidden = new Set(state.demoHidden);
     const current = source === 'demo' ? library.samples.filter(photo => !hidden.has(photo.id))
       : source === 'folder' ? folder?.photos || [] : personal;
@@ -230,6 +268,7 @@
     }
     years = [...byYear.keys()];
     if (!byYear.has(selectedYear)) selectedYear = years[0];
+    if (route.page === 'clean') slide = cleanIndex(visibleDeck(), position || state.cleanProgress[cleanKey(route)]);
   }
 
   function renderHeader() {
@@ -298,7 +337,11 @@
       : '<span class="year-position">' + (index + 1) + ' / ' + years.length + '</span>';
     const photoPicker = mobilePicker && source !== 'folder';
     const browse = action('open-year', photoPicker && source === 'demo' ? '翻开示例' : '翻开相册', 'arrow', photoPicker && source === 'demo' ? 'outline' : 'primary');
-    const clean = action('clean-all', photoPicker && source === 'demo' ? '试用清理' : '开始清理', 'clean', 'outline');
+    const recent = recentClean();
+    const scopedResume = recent && Object.keys(recent.scope).length;
+    const clean = (recent ? action('resume-clean', '继续整理', 'clean', 'outline') : '') +
+      (!recent || scopedResume ? action('clean-all', photoPicker && source === 'demo' ? '试用清理' : '开始清理',
+        scopedResume ? null : 'clean', 'outline') : '');
     const pick = action('source', source === 'personal' && selectedYear ? '继续从相册选照片' : sourceActionName(), 'photo',
       selectedYear && source === 'personal' ? 'outline' : 'primary');
     const emptyActions = (source === 'folder' && folder?.access !== 'granted' ? action('refresh-folder', '授权并打开', 'folder', 'primary')
@@ -424,10 +467,8 @@
       '<section class="deck-stage" id="deck-stage" data-layout="' + photoLayout() + '">' + deckContent() + '</section>';
   }
 
-  function eventMonth(event) {
-    const date = new Date(event.at);
-    return library.monthKey(date.getFullYear(), date.getMonth() + 1);
-  }
+  const eventDay = event => library.dateKey(new Date(event.at));
+  const eventMonth = event => eventDay(event).slice(0, 7);
   function monthLabel(key) {
     const [year, month] = key.split('-');
     return year + ' 年 ' + Number(month) + ' 月';
@@ -474,10 +515,61 @@
       '</tr></thead><tbody>' + rows + '</tbody></table></div><p class="heat-summary">' + peakNote +
       '</p></section>';
   }
+  function dailyRecords(month, events, firstMonth, lastMonth) {
+    const [year, monthNumber] = month.split('-').map(Number);
+    const first = new Date(year, monthNumber - 1, 1);
+    const leading = (first.getDay() + 6) % 7;
+    const days = new Date(year, monthNumber, 0).getDate();
+    const grouped = new Map();
+    for (const event of events) {
+      const key = eventDay(event);
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(event);
+    }
+    const cells = '<span aria-hidden="true"></span>'.repeat(leading) + Array.from({length: days}, (_, index) => {
+      const day = index + 1;
+      const key = month + '-' + String(day).padStart(2, '0');
+      const date = library.dateLabel(key);
+      const items = grouped.get(key);
+      if (!items) return '<span class="record-day" aria-label="' + date + '，未整理">' + day + '</span>';
+      const total = totals(items);
+      const capacity = total.unknown && !total.bytes ? '容量未知' : library.formatBytes(total.bytes) + (total.unknown ? '+' : '');
+      const description = date + '，整理 ' + number(total.count) + ' 张，' + capacity + '，' + items.length + ' 次';
+      return '<button type="button" class="record-day active-day" data-action="filter-record-day" data-date="' + key +
+        '" data-focus="record-day-' + key + '" aria-pressed="' + (recordDay === key) + '" aria-label="' + description +
+        '" title="' + description + '"><span>' + day + '</span><strong>' + number(total.count) + ' 张</strong><small>' +
+        capacity + '</small></button>';
+    }).join('');
+    const total = totals(events);
+    return '<section class="record-heatmap daily-records"><div class="record-heatmap-head"><h2>' + monthLabel(month) +
+      '每日整理</h2><div class="calendar-arrows">' +
+      glyph('record-month-prev', '上一个统计月', 'left', 'round', 'data-date="' + month + '" data-focus="record-prev" ' +
+        (month <= firstMonth ? 'disabled' : '')) +
+      glyph('record-month-next', '下一个统计月', 'right', 'round', 'data-date="' + month + '" data-focus="record-next" ' +
+        (month >= lastMonth ? 'disabled' : '')) + '</div></div>' +
+      '<p class="daily-summary">' + number(total.count) + ' 张 · ' + library.formatBytes(total.bytes) +
+      (total.unknown ? ' + 未知容量' : '') + ' · ' + number(events.length) + ' 次</p>' +
+      '<div class="record-days" aria-label="按整理日期统计">' +
+      ['一', '二', '三', '四', '五', '六', '日'].map(day => '<b class="weekday">' + day + '</b>').join('') + cells + '</div></section>';
+  }
+  function filterRecordMonth(month) {
+    recordMonth = month;
+    recordDay = '';
+    render();
+  }
+  function changeRecordMonth(month, direction) {
+    const [year, monthNumber] = month.split('-').map(Number);
+    const shifted = new Date(year, monthNumber - 1 + direction, 1);
+    filterRecordMonth(library.monthKey(shifted.getFullYear(), shifted.getMonth() + 1));
+  }
   function records() {
     const events = state.events.filter(event => (event.source === 'demo') === (recordScope === 'demo'));
     const summary = totals(events);
-    const filtered = recordMonth ? events.filter(event => eventMonth(event) === recordMonth) : events;
+    const thisMonth = library.dateKey(new Date()).slice(0, 7);
+    const months = [...new Set(events.map(eventMonth))].sort();
+    const dailyMonth = recordMonth || months.at(-1) || thisMonth;
+    const monthlyEvents = events.filter(event => eventMonth(event) === dailyMonth);
+    const filtered = recordDay ? monthlyEvents.filter(event => eventDay(event) === recordDay) : recordMonth ? monthlyEvents : events;
     const row = event => '<li><span class="stat-icon">' + icon('check') + '</span><div><strong>' + number(event.count) +
       ' 张照片</strong><small>' + escape(new Date(event.at).toLocaleString('zh-CN', {
         year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
@@ -490,11 +582,15 @@
       action('accounts', '账号与同步', 'account', 'outline') + '</div></section>' +
       '<div class="records-stats">' + infoStats(summary, true) + '<div class="library-stat"><small>整理次数</small><strong>' + number(events.length) +
       '<em> 次</em></strong></div></div>' +
-      monthMap(events) + (library.native && recordScope !== 'demo' ? '<p class="notice">容量按可离线读取的原始文件估算。彻底释放空间取决于系统「最近删除」。</p>' : '') +
-      (recordMonth ? '<div class="records-filter"><h2>' + monthLabel(recordMonth) + '</h2>' +
-        action('filter-records', '查看全部月份', null, 'outline') + '</div>' : '') +
+      monthMap(events) + dailyRecords(dailyMonth, monthlyEvents, months[0] < thisMonth ? months[0] : thisMonth,
+        months.at(-1) > thisMonth ? months.at(-1) : thisMonth) +
+      (library.native && recordScope !== 'demo' ? '<p class="notice">容量按可离线读取的原始文件估算。彻底释放空间取决于系统「最近删除」。</p>' : '') +
+      '<div class="records-filter"><h2>' + (recordDay ? library.dateLabel(recordDay) : recordMonth ? monthLabel(recordMonth) : '') +
+      '整理明细</h2>' + (recordDay ? action('filter-records', '查看本月明细', null, 'outline', 'data-date="' + dailyMonth + '"') :
+        recordMonth ? action('filter-records', '查看全部月份', null, 'outline') : '') + '</div>' +
       (filtered.length ? '<ol class="record-list">' + filtered.slice().sort((a, b) => new Date(b.at) - new Date(a.at)).map(row).join('') + '</ol>' :
-        empty('还没有整理记录', action('clean-all', '开始清理', 'clean', 'outline', photos.length ? '' : 'disabled')));
+        empty(recordMonth ? '本月没有整理记录' : '还没有整理记录',
+          recordMonth ? '' : action('clean-all', '开始清理', 'clean', 'outline', photos.length ? '' : 'disabled')));
   }
 
   function hydrate(container) {
@@ -596,7 +692,7 @@
 
   function navigate(next, addHistory = true) {
     route = next;
-    slide = 0;
+    slide = next.page === 'clean' ? cleanIndex(visibleDeck(), state.cleanProgress[cleanKey(next)]) : 0;
     hover = false;
     $('#toast').hidden = true;
     if (addHistory) history.pushState({...next, profileId: profile.id}, '');
@@ -636,17 +732,21 @@
       {opacity: .5, transform: 'perspective(1000px) rotateY(-8deg)'}, {opacity: 1, transform: 'none'}
     ], {duration: 340, easing: 'ease-out'});
   }
-  function rotatePhoto(direction) {
+  function rotatePhoto(direction, automatic = false) {
     const length = visibleDeck().length;
     if (length < 2 || busy) return;
     slide = wrap(slide + direction, length);
+    if (!automatic && route.page === 'clean') {
+      state = withCleanProgress(state);
+      void save();
+    }
     renderDeck(direction);
   }
   function schedule() {
     clearTimeout(autoplayTimer);
     if (!state.autoplay || busy || pointer || playback || hover || panel.open || document.hidden ||
         !['day', 'clean'].includes(route.page) || visibleDeck().length < 2) return;
-    autoplayTimer = setTimeout(() => rotatePhoto(1), 5600);
+    autoplayTimer = setTimeout(() => rotatePhoto(1, true), 5600);
   }
 
   function toast(message) {
@@ -731,6 +831,8 @@
     if (busy) return;
     const items = activePending();
     if (!items.length) return;
+    const previousPosition = state.cleanProgress[cleanKey(route)];
+    const position = previousPosition ? cleanAnchor(cleanIndex(visibleDeck(), previousPosition)) || previousPosition : cleanAnchor();
     busy = true;
     schedule();
     showPanel('working', panelHeader('正在处理') + '<p class="panel-copy" role="status">' +
@@ -752,7 +854,8 @@
         event = receipt.event;
       }
       const removedSet = new Set(removed);
-      const next = {...state, pending: state.pending.filter(id => !removedSet.has(id)), events: [...state.events, event]};
+      const next = withCleanProgress({...state, pending: state.pending.filter(id => !removedSet.has(id)),
+        events: [...state.events, event]}, position);
       if (event.source === 'demo') next.demoHidden = [...state.demoHidden, ...removed];
       const committed = await persist(next, removed, event);
       state = committed || next;
@@ -760,7 +863,7 @@
       if (event.source === 'folder') folder = {...folder, photos: folder.photos.filter(photo => !removedSet.has(photo.id))};
       personal = personal.filter(photo => !removedSet.has(photo.id));
       library.invalidatePhotos(removed);
-      rebuild();
+      rebuild(position);
       render();
       showPanel('done', panelHeader(event.source === 'ios' ? '已移至最近删除' : event.source === 'local' ? '已移除本机副本'
         : removed.length < items.length ? '已整理部分照片' : '整理完成') +
@@ -821,16 +924,19 @@
     stopPlayback();
     busy = true;
     const originalSlide = slide;
+    const anchor = cleanAnchor();
     const previousPending = state.pending;
+    const previousProgress = state.cleanProgress;
     if (card && !motion.matches) liftFromDeck(card);
     state = {...state, pending: [...previousPending, photo.id]};
     slide = Math.min(slide, Math.max(0, visibleDeck().length - 1));
+    state = withCleanProgress(state, cleanAnchor() || anchor);
     renderQueue();
     try {
       await persist();
       announce('已加入待删除');
     } catch {
-      state = {...state, pending: previousPending};
+      state = {...state, pending: previousPending, cleanProgress: previousProgress};
       if (route.page === 'clean') {
         slide = originalSlide;
         renderQueue();
@@ -875,7 +981,11 @@
     busy = true;
     schedule();
     try {
-      const next = {...state, pending: state.pending.filter(value => value !== id)};
+      const pending = pendingSet();
+      const deck = listFor(route).filter(photo => photo.id === id || !pending.has(photo.id));
+      const index = deck.findIndex(photo => photo.id === id);
+      const position = {id, date: deck[index].date, nextId: deck[index + 1]?.id || null};
+      const next = withCleanProgress({...state, pending: state.pending.filter(value => value !== id)}, position);
       state = await persist(next) || next;
       slide = Math.max(0, visibleDeck().findIndex(photo => photo.id === id));
       renderQueue();
@@ -1436,12 +1546,20 @@
       home: () => navigate({page: 'home'}),
       records: () => {
         recordMonth = '';
+        recordDay = '';
         recordScope = scope || (source === 'demo' && !state.events.some(event => event.source !== 'demo') ? 'demo' : 'account');
         panel.close();
         navigate({page: 'records'});
       },
-      'filter-records': () => { recordMonth = recordMonth === date ? '' : date || ''; render(); },
-      'records-scope': () => { recordScope = recordScope === 'demo' ? 'account' : 'demo'; recordMonth = ''; render(); },
+      'filter-records': () => filterRecordMonth(recordMonth === date && !recordDay ? '' : date || ''),
+      'filter-record-day': () => {
+        recordMonth = date.slice(0, 7);
+        recordDay = recordDay === date ? '' : date;
+        render();
+      },
+      'record-month-prev': () => changeRecordMonth(date, -1),
+      'record-month-next': () => changeRecordMonth(date, 1),
+      'records-scope': () => { recordScope = recordScope === 'demo' ? 'account' : 'demo'; filterRecordMonth(''); },
       'open-year': openYear,
       'year-card': () => year === selectedYear ? openYear() : chooseYear(year),
       'pick-year': () => chooseYear(year),
@@ -1453,6 +1571,7 @@
       'month-next': () => monthChange(route.month + 1),
       'open-day': () => navigate({page: 'day', year: route.year, date}),
       'clean-all': () => navigate({page: 'clean'}),
+      'resume-clean': () => { const recent = recentClean(); if (recent) navigate({...recent.scope, page: 'clean'}); },
       'clean-here': () => navigate({...route, page: 'clean'}),
       'clean-year': () => navigate({page: 'clean', year: route.year}),
       'clean-month': () => navigate({...route, page: 'clean'}),
@@ -1728,6 +1847,7 @@
     source = library.native ? 'personal' : 'demo';
     selectedYear = undefined;
     recordMonth = '';
+    recordDay = '';
     recordScope = 'account';
     try {
       state = {...initial, ...await library.loadState()};
